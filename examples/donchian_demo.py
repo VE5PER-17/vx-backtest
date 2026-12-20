@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import vx  # noqa: E402
 
-# 报告 / 结果 / 实验记录写到系统临时目录，不往 vx/examples/ 里写文件
+# 报告 / 结果 / 实验记录写到系统临时目录，不往 examples/ 里写文件
 DEMO_DIR = Path(tempfile.gettempdir()) / "vx_demo"
 
 

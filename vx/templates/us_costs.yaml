@@ -8,7 +8,7 @@ broker_median:
   clearing_per_share: 0.0030   # 交收费，按股数，买卖双边
   clearing_min: 0.01
 regulatory:                    # 只对卖出收取（做空开仓 = 卖出，也收）
-  sec_fee_rate: 0.0000206      # 每 1 美元卖出金额（IBKR 官网 12-13；2026-04-04 起生效）。回测全程用这个现行费率（简化）
+  sec_fee_rate: 0.0000206      # 每 1 美元卖出金额（IBKR 官网，2026-12 核对；2026-04-04 起生效）。回测全程用这个现行费率（简化）
   finra_taf_per_share: 0.000195   # 2026 年费率（富途页面转引）；每笔上限见下
   finra_taf_max: 9.79
   cat_fee_per_share: 0.000003  # FINRA CAT 费，按股数（IBKR 官网）

@@ -6,7 +6,7 @@
   信号列表「跳着走」：取信号 -> 查/算这笔交易 -> 跳到平仓 bar 之后的第一个信号。
 - E_LIMIT / E_STOP（直接路径）：未成交委托会被后续信号替换，不满足上面的性质，逐个调用 kernel.run_one。
 
-语义见 vx/SEMANTICS.md；结果必须与「run_one + trade_stats + month_sums」逐位相同。
+语义见 docs/SEMANTICS.md；结果必须与「run_one + trade_stats + month_sums」逐位相同。
 逐位相同的前提是：每个浮点表达式的运算顺序与 kernel.py 完全一致（只做了「循环外提取不变量」
 与「把累加器放进局部变量」这类不改变运算顺序的改写），且不用 fastmath。
 

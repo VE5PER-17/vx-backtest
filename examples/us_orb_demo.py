@@ -1,6 +1,6 @@
 """美股示例：开盘区间突破（ORB）。只演示接口，用合成数据跑通全流程，不代表任何结论。
 
-直接运行：python3 vx/examples/us_orb_demo.py
+直接运行：python3 examples/us_orb_demo.py
 数据：默认生成到临时目录（vx.us.fixture，合成随机游走，结构与 docs/US_DATA.md 一致）。
 要跑真实数据时：设环境变量 VX_US_DATA=<clean 的上级目录>，并把 root=None 留着。
 """

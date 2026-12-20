@@ -1,6 +1,6 @@
 """美股截面示例：周频 4 周动量，多头前五分之一、空头后五分之一（等权，多空各 100%）。只演示接口，用合成数据，不代表任何结论。
 
-直接运行：python3 vx/examples/us_xs_momentum_demo.py [--no-write]
+直接运行：python3 examples/us_xs_momentum_demo.py [--no-write]
 数据：默认生成到临时目录（vx.us.fixture：日线合成随机游走；额外的 daily-only 合成股票用于截面宽度）。
 只跑 dev 段，不读 holdout。
 """

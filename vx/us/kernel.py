@@ -1,4 +1,4 @@
-"""美股撮合内核（逐根）。语义见 vx/SEMANTICS.md 的「美股节」。
+"""美股撮合内核（逐根）。语义见 docs/SEMANTICS.md 的「美股节」。
 
 与加密货币内核的关系：
 - 复用 vx.kernel 的纯函数（_open_pos / _seg / _stop_tp_check / _write_trade）：它们逐字执行 SEMANTICS §2–§3 的

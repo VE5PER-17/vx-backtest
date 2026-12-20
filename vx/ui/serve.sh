@@ -1,13 +1,12 @@
 #!/bin/bash
-# vx 界面的后台启停（服务器上用）。用法：vx/ui/serve.sh start|stop|status [端口，默认 8790]
+# vx 界面的后台启停（服务器上用）。用法：在项目目录下运行 <vx 包目录>/ui/serve.sh start|stop|status [端口，默认 8790]
 # 监听 0.0.0.0（局域网可访问，无密码；只在可信网络里用）；计算子进程限 4 核、nice 19。
 set -e
 # 项目（vx.yaml）：已设 VX_PROJECT 则用它；否则当前目录有 vx.yaml 就用当前目录
 if [ -z "$VX_PROJECT" ] && [ -f vx.yaml ]; then export VX_PROJECT="$PWD"; fi
 cd "$(dirname "$0")/../.."                     # vx 包所在目录
 PORT="${2:-8790}"
-PY="${VXUI_PYTHON:-$HOME/quant/venv/bin/python}"
-[ -x "$PY" ] || PY=python3
+PY="${VXUI_PYTHON:-python3}"                    # 用别的解释器（如虚拟环境）时设 VXUI_PYTHON
 RUN="$HOME/.cache/vx_ui"; mkdir -p "$RUN"
 PID="$RUN/ui_$PORT.pid"; LOG="$RUN/ui_$PORT.log"
 case "$1" in

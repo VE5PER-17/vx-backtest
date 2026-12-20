@@ -12,7 +12,7 @@
     if __name__ == "__main__":
         vx.main(study)
 
-导入 vx 不会加载 pandas / scipy；数值内核在 run 时才加载。语义见 vx/SEMANTICS.md。
+导入 vx 不会加载 pandas / scipy；数值内核在 run 时才加载。语义见 docs/SEMANTICS.md。
 """
 from vx import ind
 from vx.checks import LookaheadError, WarmupError
@@ -22,7 +22,7 @@ from vx.guard import PhaseLocked
 from vx.intent import Intent, IntentError, Params
 from vx.run import EngineInternalError, Exits, Result, StrategyError, Study, main
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "Study", "Exits", "Result", "main", "Intent", "Params", "IntentError",

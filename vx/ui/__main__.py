@@ -1,4 +1,4 @@
-"""启动 vx 界面：cd validation && python3 -m vx.ui [--host 0.0.0.0] [--port 8790] [--cores 4]"""
+"""启动 vx 界面（在项目目录下）：python -m vx.ui [--host 127.0.0.1] [--port 8790] [--cores 4]"""
 import argparse
 
 from vx.ui.server import serve

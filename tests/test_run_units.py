@@ -168,6 +168,8 @@ def test_exits_invalid_values_raise_chinese(kw, key):
     (dict(trade_start="2024/01/01"), "trade_start"),
     (dict(base_exit=99), "越界"),
     (dict(base_exit=dict(sl_mult=9.0)), "不在 Exits 的网格里"),
+    (dict(base_exit=dict(sl_mult=3.0)), "匹配到 2 组"),
+    (dict(base_exit=dict(stop=3.0)), "未知字段"),
     (dict(on_conflict="both"), "on_conflict"),
     (dict(min_trades=0), "min_trades"),
     (dict(exits="sl2"), "vx.Exits"),
@@ -194,6 +196,7 @@ def test_study_base_exit_by_dict(tmp_path):
     s = mk_study(tmp_path, base_exit=dict(sl_mult=3.0, tp_R=None, be_R=None, be_off=0.0, trail=None,
                                           time_stop=None, partial=None))
     assert s.base_exit == 3   # product 顺序：(sl2,tp2),(sl2,None),(sl3,tp2),(sl3,None)
+    assert mk_study(tmp_path, base_exit=dict(sl_mult=3.0, tp_R=None)).base_exit == 3   # 只写能唯一确定的字段
 
 
 # ============================================================ 内部辅助

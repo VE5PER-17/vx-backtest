@@ -7,7 +7,7 @@ Study.run 的流程：
   → 统计与警报 → 稳健性与账户层（随机进场对照、DSR、dev 段滚动前推、MAE/MFE 与杠杆、组合；都是事后计算）
   → 写报告（Markdown + HTML）/ 结果 / experiments.jsonl（只追加）。
 
-撮合语义见 vx/SEMANTICS.md；本文件不实现任何撮合细节。所有用户可见的报错都是中文。
+撮合语义见 docs/SEMANTICS.md；本文件不实现任何撮合细节。所有用户可见的报错都是中文。
 """
 from __future__ import annotations
 
@@ -227,6 +227,22 @@ def _tupleize(v):
     if isinstance(v, list):
         return tuple(_tupleize(x) for x in v)
     return v
+
+
+def _match_exit(dicts: list, spec: dict, what: str) -> int:
+    """按 dict 找出场配置下标。只需写出能唯一确定配置的字段（没写的字段不限）；必须恰好匹配一组。"""
+    fields = set(dicts[0]) if dicts else set()
+    unknown = sorted(set(spec) - fields)
+    if unknown:
+        raise ValueError(f"{what} 里有未知字段 {unknown}；可用字段：{sorted(fields)}。")
+    target = {k: _tupleize(v) for k, v in spec.items()}
+    hits = [i for i, d in enumerate(dicts) if all(d[k] == v for k, v in target.items())]
+    if not hits:
+        raise ValueError(f"{what} {spec!r} 不在 Exits 的网格里（请从 exits 的组合中取）。")
+    if len(hits) > 1:
+        free = sorted(k for k in fields - set(spec) if len({repr(dicts[i][k]) for i in hits}) > 1)
+        raise ValueError(f"{what} {spec!r} 匹配到 {len(hits)} 组出场配置，请补上字段 {free} 以唯一确定。")
+    return hits[0]
 
 
 def _prior_trials(path: Path) -> int:
@@ -606,7 +622,7 @@ class Study:
             lower = [t for t in cfg.registered_tfs(short)
                      if cfg.TF_MS[t] < cfg.TF_MS[tf] and cfg.TF_MS[tf] % cfg.TF_MS[t] == 0]
             if not lower:
-                raise ValueError(f"币 {short} 没有 {tf} 数据登记（vx/config/sources.yaml）。"
+                raise ValueError(f"币 {short} 没有 {tf} 数据登记（项目的 sources 登记文件，见 vx.yaml 的 sources）。"
                                  f"该币已登记周期：{cfg.registered_tfs(short)}。")
         if cfg.source_entry(short, "funding") is None:
             raise ValueError(f"币 {short} 没有资金费登记（sources.yaml 中缺 funding 项）。")
@@ -649,11 +665,7 @@ class Study:
         if base_exit is None:
             return 0
         if isinstance(base_exit, dict):
-            target = {k: _tupleize(v) for k, v in base_exit.items()}
-            for i, d in enumerate(self.exits.dicts()):
-                if d == target:
-                    return i
-            raise ValueError(f"base_exit {base_exit!r} 不在 Exits 的网格里（请从 exits 的组合中取）。")
+            return _match_exit(self.exits.dicts(), base_exit, "base_exit")
         if isinstance(base_exit, bool) or not isinstance(base_exit, (int, np.integer)):
             raise ValueError("base_exit 必须是整数下标或 Exits.dicts() 中的一项（dict）。")
         if not 0 <= int(base_exit) < E:
@@ -755,14 +767,21 @@ class Study:
         n_thr = min(len(self.symbols), _PREP_THREADS)
         with ThreadPoolExecutor(max_workers=max(1, n_thr)) as ex:
             futs = {ex.submit(self._prepare_one, sym, p, grant, start_ms, end_ms, norm_kw): sym for sym in self.symbols}
+            errs: dict = {}
             for fu in as_completed(futs):
                 sym = futs[fu]
-                d, t_load, t_sig = fu.result()
+                try:
+                    d, t_load, t_sig = fu.result()
+                except Exception as e:      # 先收齐，再按币的顺序报第一个错误（与线程完成先后无关）
+                    errs[sym] = e
+                    continue
                 tm["load"] += t_load
                 tm["signals"] += t_sig
                 out[sym] = d
-                if on_ready is not None:
+                if on_ready is not None and not errs:
                     on_ready(sym, d)
+        if errs:
+            raise errs[next(s for s in self.symbols if s in errs)]
         return {sym: out[sym] for sym in self.symbols}
 
     # ------------------------------------------------------------ 第二步：审计
@@ -1730,10 +1749,7 @@ class Result:
         if exit is None:
             ei = self.base_exit
         elif isinstance(exit, dict):
-            matches = [i for i, d in enumerate(self.exits) if d == {k: _tupleize(v) for k, v in exit.items()}]
-            if not matches:
-                raise ValueError(f"出场配置 {exit!r} 不在网格里。")
-            ei = matches[0]
+            ei = _match_exit(self.exits, exit, "exit")
         else:
             if isinstance(exit, bool) or not isinstance(exit, (int, np.integer)) or not 0 <= int(exit) < len(self.exits):
                 raise ValueError(f"exit 下标越界：共 {len(self.exits)} 组。")

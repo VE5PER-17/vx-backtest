@@ -132,7 +132,7 @@ def _read_table(src: Path, cols: dict):
     missing = [v for k, v in cols.items() if k in ("ts", "o", "h", "l", "c", "vol") and v not in header]
     if missing:
         raise DataError(f"{src} 缺少列 {missing}（实际表头：{header}）。"
-                        f"修复：在 vx/config/sources.yaml 中修正该项的 cols 映射。")
+                        f"修复：在项目的 sources 登记文件中修正该项的 cols 映射。")
     return table
 
 
@@ -246,11 +246,11 @@ def build_store(sym, tf, force: bool = False) -> dict:
     tf = cfg.norm_tf(tf)
     entry = cfg.source_entry(s, tf)
     if entry is None:
-        raise DataError(f"{s} 的 {tf} 没有登记在 vx/config/sources.yaml。"
+        raise DataError(f"{s} 的 {tf} 没有登记在项目的 sources 登记文件（vx.yaml 的 sources）。"
                         f"该币已登记周期：{cfg.registered_tfs(s)}。若要新增，请在 sources.yaml 里加 path 与 cols。")
     src = Path(entry["abs_path"])
     if not src.exists():
-        raise DataError(f"{s} {tf} 的源文件不存在：{src}。修复：确认路径，或在 vx/config/sources.yaml 修正 path。")
+        raise DataError(f"{s} {tf} 的源文件不存在：{src}。修复：确认路径，或在项目的 sources 登记文件里修正 path。")
     d = _store_dir(s, tf)
     meta_p = d / "meta.json"
     if not force and meta_p.exists():
