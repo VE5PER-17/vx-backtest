@@ -38,6 +38,10 @@ LABEL_BY_CODE = {
     "FUNDING_DEFAULT": "推断",
     "COST_PLACEHOLDER": "未检查",
     "AUDIT_SKIPPED": "未检查",
+    "NOT_BEYOND_RANDOM": "已验证",
+    "DSR_FAIL": "已验证",
+    "WF_OOS_NEG": "已验证",
+    "LIQUIDATION": "推断",
 }
 
 
@@ -515,6 +519,73 @@ def _sec_checks(R, syms):
     return lines
 
 
+def _sec_robust(R, syms):
+    """稳健性与账户层：随机进场对照、DSR、dev 段滚动前推、MAE/MFE 与杠杆、组合。没有的部分不写。"""
+    lines = []
+    ctl = R.get("control")
+    if isinstance(ctl, dict):
+        lines += ["## 随机进场对照", "",
+                  f"{_int(ctl.get('n_draws'))} 组随机进场：每币按月保留信号根数，方向按基线全段的做多比例随机抽，位置随机放到有效的根上；"
+                  "出场、成本、止损全部沿用基线，走同一个撮合内核。", ""]
+        rows = []
+        for s in syms:
+            d = _as_dict(_as_dict(ctl.get("per_symbol")).get(s))
+            if "skipped" in d:
+                rows.append([s, _NA, _NA, _NA, _NA, d["skipped"]])
+                continue
+            rows.append([s, _pct(d.get("base_pct")), _R(d.get("p50")), _R(d.get("p95")),
+                         f"{_bp(d.get('base_gross_bp'))} / {_bp(d.get('gross_bp_p50'))}", ""])
+        pl = _as_dict(ctl.get("pooled"))
+        if pl:
+            rows.append(["合并", _pct(pl.get("base_pct")), _R(pl.get("p50")), _R(pl.get("p95")), _NA, ""])
+        lines += _table(["币", "基线超过随机组的比例", "随机 p50", "随机 p95", "毛 bp 基线 / 随机中位", "备注"], rows)
+        lines += ["", "（已验证：随机组用同一内核逐笔撮合；不计入试验次数。）", ""]
+    dsr = R.get("dsr")
+    if isinstance(dsr, dict):
+        lines += ["## DSR（按试验次数打折的 Sharpe）", "",
+                  f"- 基线合并月度 Sharpe（年化）{_sg(dsr.get('sr_annual'), '+.2f')}，月数 {_int(dsr.get('T'))}，"
+                  f"累计试验次数 {_int(dsr.get('n_trials'))}（{dsr.get('var_source') or _MISS}）",
+                  f"- 纯运气可达的 Sharpe 门槛 SR0（月度）{_sg(dsr.get('sr0'), '+.3f')}；"
+                  f"**DSR = {_sg(dsr.get('dsr'), '.2f')}**（≥ 0.95 才算排除运气）",
+                  "", "（已验证：Bailey & López de Prado 2014 公式，按月收益 = 1% × 月 R 合计计算。）", ""]
+    wf = R.get("wf")
+    if isinstance(wf, dict):
+        lines += ["## dev 段滚动前推", ""]
+        if not wf.get("windows"):
+            lines += [f"月数不足一个完整窗口（训练 {wf.get('train')} 个月 + 测试 {wf.get('test')} 个月），未计算。", ""]
+        else:
+            rows = [[w["train_period"], w["label"], _R(w["train_mean_R"]), w["test_period"], _int(w["test_n"]),
+                     _R(w["test_mean_R"])] for w in wf["windows"]]
+            lines += _table(["训练窗", "选中配置", "训练 mean R", "测试窗", "测试笔数", "测试 mean R"], rows)
+            lines += ["",
+                      f"- 拼接后的样本外：{_int(wf.get('oos_n'))} 笔，mean R {_R(wf.get('oos_mean_R'))}，"
+                      f"按月聚类 t {_t(wf.get('oos_t'))}；测试窗为正的比例 {_pct(wf.get('frac_pos'))}",
+                      f"- 全段最优配置（样本内）：{wf.get('is_best_label') or _NA}，mean R {_R(wf.get('is_best_mean_R'))}",
+                      f"- 被选中的配置有 {_int(wf.get('n_distinct'))} 种，最常见的一种占 {_pct(wf.get('top_share'))}",
+                      "", "（已验证：只用 dev 段已算好的月度结果，每个训练窗按合并 mean R 选配置。）", ""]
+    rk = R.get("risk")
+    if isinstance(rk, dict):
+        per = _as_dict(rk.get("per_symbol"))
+        lines += ["## 风险：MAE / MFE 与杠杆", ""]
+        rows = [[s, _sg(_as_dict(per.get(s)).get("mae_R_med"), ".2f"), _sg(_as_dict(per.get(s)).get("mae_R_p95"), ".2f"),
+                 _sg(_as_dict(per.get(s)).get("mfe_R_med"), ".2f"), _sg(_as_dict(per.get(s)).get("mfe_R_p95"), ".2f"),
+                 _pct(_as_dict(per.get(s)).get("max_mae_pct")), _sg(_as_dict(per.get(s)).get("safe_lev"), ".1f")]
+                for s in syms]
+        lines += _table(["币", "MAE 中位 (R)", "MAE p95 (R)", "MFE 中位 (R)", "MFE p95 (R)", "最大 MAE", "最大安全杠杆 ×"], rows)
+        lines += ["", f"（推断：用整根 K 线高低点，盘中平仓那根偏保守；最大安全杠杆 = 1 / (最大 MAE 比例 + 维持保证金率 "
+                      f"{_sg(rk.get('mmr'), '.1%')})，逐仓。）", ""]
+    pf = R.get("portfolio")
+    if isinstance(pf, dict):
+        lines += ["## 组合（多币共享资金）", "",
+                  f"- 设置：初始 {_sg(pf.get('init'), 'g')}，每笔风险 {_pct(pf.get('risk'))}，"
+                  f"最大同时持仓 {pf.get('max_pos') or '不限'}，杠杆上限 {pf.get('leverage') or '不限'}",
+                  f"- 结果：期末 {_sg(pf.get('final'), '.2f')}（{_pct(pf.get('ret'))}），已实现权益最大回撤 {_pct(pf.get('mdd'))}",
+                  f"- 成交 {_int(pf.get('n_taken'))} 笔；因持仓上限跳过 {_int(pf.get('n_skip_maxpos'))}，"
+                  f"因杠杆上限跳过 {_int(pf.get('n_skip_lev'))}，按 MAE 判断强平 {_int(pf.get('n_liq'))}",
+                  "", "（推断：事后模拟，按已实现盈亏记权益；R 已含全部成本。）", ""]
+    return lines
+
+
 # ---------------------------------------------------------------- 公开接口
 
 def render(R: dict) -> str:
@@ -530,6 +601,7 @@ def render(R: dict) -> str:
     lines += _sec_base(R, syms)
     lines += _sec_years(R, syms)
     lines += _sec_grid(R, syms)
+    lines += _sec_robust(R, syms)
     lines += _sec_checks(R, syms)
     lines += [END_LINE, ""]
     return "\n".join(lines)

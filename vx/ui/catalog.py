@@ -29,6 +29,8 @@ FLAG_TEXT = {
     "GROSS_LT_COST": "毛收益不够付成本", "LOOKAHEAD": "前视审计失败", "ONE_COIN": "收益集中在一个币",
     "POOL_VS_EQUAL": "逐笔合并与等权平均符号相反", "TOO_GOOD": "结果好得可疑（先查 bug）",
     "END_HEAVY": "段末强平那一笔占比过大", "NO_EXIT_RULE": "只有止损、没有其他出场", "WARMUP": "预热审计失败",
+    "NOT_BEYOND_RANDOM": "没有明显好过随机进场", "DSR_FAIL": "按试验次数打折后不足以排除运气",
+    "WF_OOS_NEG": "滚动前推样本外为负", "LIQUIDATION": "组合模拟里有强平",
 }
 _CELL_KEYS = ("n", "mean_ret_bp", "t_R", "mean_R", "win_rate", "gross_bp", "cost_bp", "pf", "frac_sl")
 

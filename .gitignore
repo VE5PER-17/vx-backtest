@@ -12,3 +12,4 @@ dist/
 reports/
 results/
 experiments*.jsonl
+.preview/

@@ -2,7 +2,7 @@
 
 从每次运行的统计向量（S_* 列，定义见 vx/_layout.py）推导各项指标，并提供：
 按月聚类的 t 值、block bootstrap 置信区间、月度 Sharpe、权益曲线、按年汇总、
-参数网格的平台分，以及「不利事实」标记 make_flags。
+参数网格的平台分、DSR、dev 段滚动前推，以及「不利事实」标记 make_flags。
 
 只依赖 numpy 与标准库（不 import pandas / scipy）。
 约定：无定义的量一律返回 NaN，不报错、不出 warning。
@@ -435,6 +435,131 @@ def grid_neighbours(shape) -> list:
                 if 0 <= j < shape[d]:
                     nb.append(base + step * strides[d])
         out.append(nb)
+    return out
+
+
+# ---------------------------------------------------------------- DSR（按试验次数打折的 Sharpe）
+
+_EULER = 0.5772156649015329
+
+
+def _month_returns(month_R, month_n, risk):
+    """月收益序列 risk * R_m（无成交的月记 0），覆盖全部月份。"""
+    r = np.asarray(month_R, dtype=float)
+    nm = np.asarray(month_n, dtype=float)
+    return np.where(nm > 0, risk * r, 0.0)
+
+
+def _sr_moments(x):
+    """非年化 Sharpe、偏度、峰度（非超额）。样本 < 3 或标准差为 0 → 全 NaN。"""
+    x = np.asarray(x, dtype=float)
+    if x.size < 3:
+        return _NAN, _NAN, _NAN
+    sd = x.std(ddof=1)
+    if not sd > 0:
+        return _NAN, _NAN, _NAN
+    z = (x - x.mean()) / x.std(ddof=0)
+    return float(x.mean() / sd), float((z ** 3).mean()), float((z ** 4).mean())
+
+
+def deflated_sharpe(month_R, month_n, trial_month_R, trial_month_n, n_trials, risk=0.01) -> dict:
+    """Bailey & López de Prado (2014) 的 Deflated Sharpe Ratio。
+
+    观测 = 被评估配置的月收益（risk × 月 R 合计，无成交月记 0）；
+    SR0 = 在 n_trials 次独立试验下、纯运气能达到的最大 Sharpe 的期望：
+        SR0 = sqrt(V) * ((1-γ) Φ⁻¹(1 - 1/N) + γ Φ⁻¹(1 - 1/(N e)))
+    V = 本次各试验配置（trial_month_*，形状 [C, M]）的非年化 Sharpe 方差；少于 2 个有效配置时
+    退回到单个 Sharpe 估计量的抽样方差 (1 - γ3·SR + (γ4-1)/4·SR²) / (T-1)。
+    DSR = Φ((SR - SR0) · sqrt(T-1) / sqrt(1 - γ3·SR + (γ4-1)/4·SR²))。
+    返回 dict(dsr, sr, sr0, sr_annual, n_trials, T, skew, kurt, var_source)；无定义时各项为 NaN。
+    """
+    from statistics import NormalDist
+
+    nd = NormalDist()
+    x = _month_returns(month_R, month_n, risk)
+    sr, g3, g4 = _sr_moments(x)
+    T = int(x.size)
+    out = {"dsr": _NAN, "sr": sr, "sr0": _NAN, "sr_annual": sr * math.sqrt(12.0) if math.isfinite(sr) else _NAN,
+           "n_trials": int(n_trials), "T": T, "skew": g3, "kurt": g4, "var_source": "无"}
+    if not math.isfinite(sr) or T < 3:
+        return out
+    denom = 1.0 - g3 * sr + (g4 - 1.0) / 4.0 * sr * sr
+    if not denom > 0:
+        return out
+    tr = _month_returns(trial_month_R, trial_month_n, risk)
+    tr = tr.reshape(-1, tr.shape[-1]) if tr.ndim > 1 else tr.reshape(1, -1)
+    srs = np.array([_sr_moments(row)[0] for row in tr], dtype=float)
+    srs = srs[np.isfinite(srs)]
+    if srs.size >= 2 and srs.var(ddof=1) > 0:
+        V, src = float(srs.var(ddof=1)), f"{srs.size} 个配置的 Sharpe 方差"
+    else:
+        V, src = denom / (T - 1), "单个 Sharpe 的抽样方差"
+    N = max(1, int(n_trials))
+    if N == 1:
+        sr0 = 0.0
+    else:
+        sr0 = math.sqrt(V) * ((1 - _EULER) * nd.inv_cdf(1 - 1.0 / N) + _EULER * nd.inv_cdf(1 - 1.0 / (N * math.e)))
+    out.update(sr0=sr0, var_source=src, dsr=nd.cdf((sr - sr0) * math.sqrt(T - 1) / math.sqrt(denom)))
+    return out
+
+
+# ---------------------------------------------------------------- 滚动前推（只用已算好的月度数组）
+
+def walk_forward(month_R, month_n, qualified, train: int, test: int, min_trades: int) -> dict:
+    """dev 段内的滚动前推：每个训练窗按「合并 mean R」选配置（训练窗总笔数 >= min_trades，且是合格配置），
+    记录它在紧接着的测试窗里的结果；窗口每次前移 test 个月。
+
+    month_R / month_n：[C, M]（各币已合并）；qualified：bool[C]。
+    返回 dict(windows=[...], oos_mean_R, oos_n, oos_t, oos_month_R, oos_month_n, is_best, is_best_mean_R,
+    frac_pos, n_distinct, top_share)；没有完整窗口时 windows 为空、其余为 NaN。
+    """
+    r = np.asarray(month_R, dtype=float)
+    nm = np.asarray(month_n, dtype=float)
+    q = np.asarray(qualified, dtype=bool).reshape(-1)
+    C, M = r.shape
+    out = {"windows": [], "oos_mean_R": _NAN, "oos_n": 0, "oos_t": _NAN, "is_best": None,
+           "is_best_mean_R": _NAN, "frac_pos": _NAN, "n_distinct": 0, "top_share": _NAN,
+           "train": int(train), "test": int(test)}
+    # 只从第一笔成交所在的月开始滚动（预热期的空月不算训练数据）
+    any_tr = np.flatnonzero(nm.sum(axis=0) > 0)
+    if any_tr.size == 0 or not q.any():
+        return out
+    tot = _div(r.sum(axis=1), nm.sum(axis=1))
+    cand = np.where(q & (nm.sum(axis=1) >= min_trades), tot, -np.inf)
+    if np.isfinite(cand).any():
+        out["is_best"] = int(np.argmax(cand))
+        out["is_best_mean_R"] = float(tot[out["is_best"]])
+    s0 = int(any_tr[0])
+    oos_r = np.zeros(M)
+    oos_n = np.zeros(M)
+    s = s0
+    while s + train + test <= M:
+        tr_sl, te_sl = slice(s, s + train), slice(s + train, s + train + test)
+        rn, nn = r[:, tr_sl].sum(axis=1), nm[:, tr_sl].sum(axis=1)
+        score = np.where(q & (nn >= min_trades), _div(rn, nn), -np.inf)
+        score = np.where(np.isfinite(score), score, -np.inf)
+        if np.isfinite(score).any():
+            c = int(np.argmax(score))
+            oos_r[te_sl] = r[c, te_sl]
+            oos_n[te_sl] = nm[c, te_sl]
+            te_n = float(nm[c, te_sl].sum())
+            out["windows"].append({"start": s, "config": c, "train_mean_R": float(score[c]),
+                                   "train_n": int(nn[c]), "test_n": int(te_n),
+                                   "test_mean_R": float(_div(float(r[c, te_sl].sum()), te_n))})
+        s += test
+    w = out["windows"]
+    if not w:
+        return out
+    N = float(oos_n.sum())
+    out["oos_month_R"], out["oos_month_n"] = oos_r, oos_n
+    out["oos_n"] = int(N)
+    out["oos_mean_R"] = float(_div(float(oos_r.sum()), N))
+    out["oos_t"] = float(cluster_t(oos_r, oos_n)[0])
+    tm = [x["test_mean_R"] for x in w if math.isfinite(x["test_mean_R"])]
+    out["frac_pos"] = float(np.mean([v > 0 for v in tm])) if tm else _NAN
+    picks = [x["config"] for x in w]
+    out["n_distinct"] = len(set(picks))
+    out["top_share"] = max(picks.count(c) for c in set(picks)) / len(picks)
     return out
 
 

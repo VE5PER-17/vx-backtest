@@ -4,7 +4,8 @@ Study.run 的流程：
   阶段锁（guard.check_access 只调一次，拿 Grant）→ 加载各币 → 策略函数逐个参数组合求 Intent 并 normalize
   → 预热长度与资金费 → 前视 / 预热审计（不过则在撮合之前中止，并记入实验记录）
   → 按「信号组 × 出场配置」用 sweep 扫描 → 基线配置用参考内核逐笔复算并核对
-  → 统计与警报 → 写报告 / 结果 / experiments.jsonl（只追加）。
+  → 统计与警报 → 稳健性与账户层（随机进场对照、DSR、dev 段滚动前推、MAE/MFE 与杠杆、组合；都是事后计算）
+  → 写报告（Markdown + HTML）/ 结果 / experiments.jsonl（只追加）。
 
 撮合语义见 vx/SEMANTICS.md；本文件不实现任何撮合细节。所有用户可见的报错都是中文。
 """
@@ -28,8 +29,10 @@ from pathlib import Path
 
 import numpy as np
 
+from vx import account as _account
 from vx import checks as _checks
 from vx import config as cfg
+from vx import control as _control
 from vx import data as _data
 from vx import guard as _guard
 from vx import intent as _intent
@@ -38,7 +41,7 @@ from vx import stats as _stats
 from vx._layout import (
     C_BE_OFF, C_BE_R, C_NCFG, C_PT_FRAC, C_PT_R, C_SL_MULT, C_TIME_MINR, C_TIME_N, C_TP_R,
     C_TRAIL_MULT, C_TRAIL_START, ENTRY_MODES, I_NINFO, INFO_NAMES, REASONS, REASONS_CN, S_NSTAT,
-    R_END, TP_ABS, TP_DIST, TP_NONE, TP_R, T_ENTRY_BAR, T_R, T_REASON, T_NCOL, TRADE_COLS,
+    R_END, TP_ABS, TP_DIST, TP_NONE, TP_R, T_DIST, T_ENTRY_BAR, T_ENTRY_FILL, T_R, T_REASON, T_NCOL, TRADE_COLS,
     LVL_OFF, LVL_CLOSE, LVL_MODES,
 )
 from vx.checks import LookaheadError, WarmupError
@@ -74,6 +77,10 @@ _AUDIT_NSIG_BASE = 32         # 基线参数的信号根加密截断数（checks
 _AUDIT_NSIG_EDGE = 8          # 网格首尾两组参数的信号根加密截断数
 _AUDIT_THREADS = 1            # 审计线程数：固定 1。策略函数可能有共享状态，不并行调用；扫描是 nogil 的，仍与审计同时进行
 _END_HEAVY_SHARE = 0.20       # 段末强平那一笔 |R| 占该币 Σ|R| 的比例超过它就报 END_HEAVY
+_WF_DEFAULT = {"train": 24, "test": 6}      # dev 段滚动前推的默认窗口（月）
+_PORTFOLIO_KEYS = {"init", "risk", "max_pos", "leverage", "mmr"}
+_CONTROL_PCT = 0.95           # 基线 mean R 低于随机对照的这个分位 → NOT_BEYOND_RANDOM
+_DSR_MIN = 0.95               # DSR 低于它 → DSR_FAIL
 
 
 class StrategyError(RuntimeError):
@@ -442,7 +449,8 @@ class Study:
 
     def __init__(self, name, signals, *, hypothesis, tf, symbols, grid=None, base=None, exits=None,
                  base_exit=None, entry="close", ttl=1, costs="default", dir=None, warm=0, trade_start=None,
-                 end_flat=True, on_conflict="raise", min_trades=30, summary=None, market="crypto"):
+                 end_flat=True, on_conflict="raise", min_trades=30, summary=None, market="crypto",
+                 control=100, wf=None, portfolio=None, html=True):
         # ---- 名字与假设
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise ValueError(f"研究名 name={name!r} 不合法：只能用小写字母、数字和下划线，例如 donchian_demo。")
@@ -518,6 +526,27 @@ class Study:
         if isinstance(min_trades, bool) or not isinstance(min_trades, (int, np.integer)) or min_trades < 1:
             raise ValueError(f"min_trades 必须是 >= 1 的整数，收到 {min_trades!r}。")
         self.min_trades = int(min_trades)
+
+        # ---- 稳健性与账户层（事后计算，不改撮合结果）
+        if isinstance(control, bool) or not isinstance(control, (int, np.integer)) or control < 0:
+            raise ValueError(f"control 必须是 >= 0 的整数（随机进场对照的抽样次数，0 = 关闭），收到 {control!r}。")
+        self.control = int(control)
+        if wf is None or wf is False:
+            self.wf = wf
+        elif isinstance(wf, dict) and set(wf) <= {"train", "test"} and all(
+                isinstance(wf.get(k, 1), (int, np.integer)) and not isinstance(wf.get(k, 1), bool)
+                and wf.get(k, 1) >= 1 for k in ("train", "test")):
+            self.wf = {"train": int(wf.get("train", _WF_DEFAULT["train"])), "test": int(wf.get("test", _WF_DEFAULT["test"]))}
+        else:
+            raise ValueError(f"wf 必须是 None（自动）、False（关闭）或 dict(train=月数, test=月数)，收到 {wf!r}。")
+        if portfolio is not None:
+            if not isinstance(portfolio, dict) or not set(portfolio) <= _PORTFOLIO_KEYS:
+                raise ValueError(f"portfolio 必须是 dict，键只能是 {sorted(_PORTFOLIO_KEYS)}，收到 {portfolio!r}。")
+            portfolio = dict(portfolio)
+        self.portfolio = portfolio
+        if not isinstance(html, bool):
+            raise ValueError(f"html 必须是 True / False，收到 {html!r}。")
+        self.html = html
 
         # ---- 输出目录：默认是定义 signals 的源文件所在目录
         if dir is None:
@@ -874,6 +903,21 @@ class Study:
         h["ex"].shutdown(wait=True)
 
     # ------------------------------------------------------------ 第四步：基线逐笔复算与核对
+    def _sim_kwargs(self, d, nm, cfg_row) -> dict:
+        """kernel.simulate 除 K 线与 sig 之外的全部参数（基线复算与随机对照共用）。"""
+        c = d["cost"]
+        lv = nm.lvl_args()
+        lvk = {} if lv[5] == LVL_OFF else dict(
+            lvl_long=lv[0], lvl_short=lv[1], lvl_since_long=lv[2], lvl_since_short=lv[3],
+            lvl_check=(lv[4] if lv[5] == LVL_CLOSE else None), lvl_mode=_LVL_NAME[lv[5]])
+        return dict(
+            sl=nm.sl, cfg=cfg_row, px=nm.px, tp=nm.tp, atr=nm.atr,
+            xl=(nm.xl if nm.use_x else None), xs=(nm.xs if nm.use_x else None),
+            rate=d["rate"], entry_mode=_ENTRY_NAME[ENTRY_MODES[self.entry]], ttl=self.ttl,
+            sl_abs=bool(nm.sl_abs), tp_mode=_TP_NAME[int(nm.tp_mode)],
+            fee_taker=c["fee_taker"], fee_maker=c["fee_maker"], slip=c["slip"], slip_limit=c["slip_limit"],
+            warm=int(d["warm"]), end_flat=bool(self.end_flat), legacy_funding=False, **lvk)
+
     def _baseline(self, per: dict, stats, mR, mN, mob: dict, M: int, tm: dict) -> dict:
         from vx import kernel
 
@@ -885,19 +929,7 @@ class Study:
             d = per[sym]
             b = d["bars"]
             nm = d["norms"][bi]
-            c = d["cost"]
-            lv = nm.lvl_args()
-            lvk = {} if lv[5] == LVL_OFF else dict(
-                lvl_long=lv[0], lvl_short=lv[1], lvl_since_long=lv[2], lvl_since_short=lv[3],
-                lvl_check=(lv[4] if lv[5] == LVL_CLOSE else None), lvl_mode=_LVL_NAME[lv[5]])
-            trades, info_v = kernel.simulate(
-                b.ts, b.o, b.h, b.l, b.c, nm.sig,
-                sl=nm.sl, cfg=cfgs[be], px=nm.px, tp=nm.tp, atr=nm.atr,
-                xl=(nm.xl if nm.use_x else None), xs=(nm.xs if nm.use_x else None),
-                rate=d["rate"], entry_mode=_ENTRY_NAME[ENTRY_MODES[self.entry]], ttl=self.ttl,
-                sl_abs=bool(nm.sl_abs), tp_mode=_TP_NAME[int(nm.tp_mode)],
-                fee_taker=c["fee_taker"], fee_maker=c["fee_maker"], slip=c["slip"], slip_limit=c["slip_limit"],
-                warm=int(d["warm"]), end_flat=bool(self.end_flat), legacy_funding=False, **lvk)
+            trades, info_v = kernel.simulate(b.ts, b.o, b.h, b.l, b.c, nm.sig, **self._sim_kwargs(d, nm, cfgs[be]))
             nt = int(trades.shape[0])
             sref = np.zeros(S_NSTAT, dtype=np.float64)
             kernel.trade_stats(trades, nt, sref)
@@ -1054,6 +1086,8 @@ class Study:
             try:
                 per = self._prepare(p, _guard.check_access(p, study_dir=self.dir), tm, on_ready=on_ready)
                 mob, M, labels = self._month_index(per)
+                for sym in self.symbols:
+                    per[sym]["mob"] = mob[sym]
                 h = self._scan_start(per, mob, M, workers, tm)
                 try:
                     audit_res, err = self._audit(per, mode, tm, data_phase="dev", pre=pre, t0=t_a)
@@ -1092,6 +1126,8 @@ class Study:
             grant = _guard.check_access(p, study_dir=self.dir, unlock_note=unlock_note, force=force)
             per = self._prepare(p, grant, tm)
             mob, M, labels = self._month_index(per)
+            for sym in self.symbols:
+                per[sym]["mob"] = mob[sym]
             stats, mR, mN = self._scan_wait(self._scan_start(per, mob, M, workers, tm))
         base = self._baseline(per, stats, mR, mN, mob, M, tm)
         blk = self._stats_block(per, stats, mR, mN, base, labels, tm)
@@ -1240,11 +1276,14 @@ class Study:
                         "注意", "END_HEAVY",
                         f"币 {sym} 基线的段末强平那一笔 |R| 占该币 Σ|R| 的 {share:.1%}（超过 {_END_HEAVY_SHARE:.0%}），"
                         "这一笔由数据截断决定（已验证）"))
+        n_trials_cum = _prior_trials_all(self.dir) + n_sig * E
+        ex, viz = self._extras(p, per, base, mR, mN, blk, labels, n_trials_cum, tm)
+        flags += self._extra_flags(ex)
         flags.sort(key=lambda f: 0 if f.level == "警报" else 1)
 
         grid_info = {"n_sig": n_sig, "n_exit": E, "n_configs": n_sig * E,
                      "n_runs": len(syms) * n_sig * E,
-                     "n_trials_cum": _prior_trials_all(self.dir) + n_sig * E,
+                     "n_trials_cum": n_trials_cum,
                      "n_qualified": blk["n_qualified"], "n_unqualified": blk["n_unqualified"],
                      "n_need": blk["n_need"], "min_trades": self.min_trades}
         base_label = self._base_label()
@@ -1266,6 +1305,7 @@ class Study:
                       "phase": p},
             "info": info_d,
             "exit_reasons": {s: exit_reason_counts(base[s]["trades"][:, T_REASON], REASONS) for s in syms},
+            **ex,
         }
 
         report_path = None
@@ -1274,13 +1314,149 @@ class Study:
         if write:
             rdir = self._out_dir() / "reports"
             report_path = _report.write(R, rdir / f"{self.name}_{p}_{stamp}.md")
+            if self.html:
+                from vx import html as _html
+                viz["by_year"] = blk["by_year"]
+                viz["heatmap"] = self._heatmap(blk)
+                _html.write(R, viz, report_path.with_suffix(".html"))
             results_path = self._write_results(p, stamp, stats, mR, mN, labels, base, R=R)
         result = Result(self, p, per, stats, mR, mN, labels, base, blk, R, flags, audit_res,
                         report_path, results_path, base_label)
+        result.extras = ex
         if write:
             self._log_experiment(p, R, grid_info, flags, audit_res, report_path, tm, t_all,
                                  results_path=results_path)
         return result
+
+    # ------------------------------------------------------------ 第六步：稳健性与账户层（事后计算，不改撮合结果）
+    def _cfg_label(self, c: int) -> str:
+        i, e = divmod(int(c), len(self.exits))
+        return f"{self._plabel(self.params[i])} / {self.exits.labels()[e]}"
+
+    def _extras(self, p, per, base, mR, mN, blk, labels, n_trials, tm) -> tuple:
+        """返回 (extras 字典 → 写进报告 R, viz 字典 → 只给 HTML 用的数组)。"""
+        from vx import kernel
+
+        t0 = time.perf_counter()
+        syms = self.symbols
+        bi, be = self.base_idx, self.base_exit
+        cfgs = self.exits.cfgs()
+        ex: dict = {}
+        viz: dict = {"symbols": syms, "per_symbol": {}}
+
+        # ---- MAE / MFE 与最大安全杠杆（基线逐笔）
+        risk = {}
+        legs = _legs(syms, per, {s: base[s]["trades"] for s in syms}, self.tf, self.entry)
+        for leg in legs:
+            sym, tr, mae, mfe, e_ms = leg["sym"], leg["trades"], leg["mae"], leg["mfe"], leg["entry_ms"]
+            n = int(tr.shape[0])
+            if n:
+                maeR, mfeR = mae / tr[:, T_DIST], mfe / tr[:, T_DIST]
+                risk[sym] = {"n": n, "mae_R_med": float(np.median(maeR)), "mae_R_p95": float(np.percentile(maeR, 95)),
+                             "mfe_R_med": float(np.median(mfeR)), "mfe_R_p95": float(np.percentile(mfeR, 95)),
+                             "max_mae_pct": float((mae / tr[:, T_ENTRY_FILL]).max()),
+                             "safe_lev": _account.max_safe_leverage(tr, mae, _account.DEFAULT_MMR)}
+            else:
+                maeR = mfeR = np.zeros(0)
+                risk[sym] = {"n": 0}
+            viz["per_symbol"][sym] = {"entry_ms": e_ms, "R": tr[:, T_R].copy(), "maeR": maeR, "mfeR": mfeR}
+        ex["risk"] = {"mmr": _account.DEFAULT_MMR, "per_symbol": risk}
+
+        # ---- 随机进场对照
+        if self.control > 0:
+            inputs = []
+            for sym in syms:
+                d = per[sym]
+                nm = d["norms"][bi]
+                kw = self._sim_kwargs(d, nm, cfgs[be])
+                b = d["bars"]
+                inputs.append({"sym": sym, "nm": nm, "c": np.asarray(b.c), "month_of_bar": d["mob"],
+                               "warm": int(d["warm"]),
+                               "simulate": (lambda sig, kw=kw, b=b: kernel.simulate(b.ts, b.o, b.h, b.l, b.c, sig, **kw)[0])})
+            raw = _control.run_control(inputs, n_draws=self.control, entry_mode=ENTRY_MODES[self.entry],
+                                       sl_mult=float(cfgs[be][C_SL_MULT]), seed=0, workers=min(8, os.cpu_count() or 1))
+            pe = blk["per_symbol"]
+            ex["control"] = _control.summarize(raw, {s: pe[s]["mean_R"] for s in syms}, blk["pooled"]["mean_R"],
+                                               {s: pe[s].get("gross_bp", float("nan")) for s in syms})
+            viz["control"] = {"pooled": raw["pooled_mean_R"], "base": blk["pooled"]["mean_R"]}
+
+        # ---- DSR（合并的基线月度序列；V 取本次合格配置）
+        qual = np.isfinite(np.asarray(blk["eq_grid"], dtype=float)).reshape(-1)
+        C = len(self.params) * len(self.exits)
+        P = mR.sum(axis=0).reshape(C, -1)
+        Nn = mN.sum(axis=0).reshape(C, -1)
+        ex["dsr"] = _stats.deflated_sharpe(P[bi * len(self.exits) + be], Nn[bi * len(self.exits) + be],
+                                           P[qual], Nn[qual], n_trials)
+
+        # ---- dev 段滚动前推
+        if p == "dev" and self.wf is not False and C > 1:
+            w = self.wf or _WF_DEFAULT
+            res = _stats.walk_forward(P, Nn, qual, w["train"], w["test"], self.min_trades)
+            for row in res["windows"]:
+                s0 = row["start"]
+                row["train_period"] = f"{labels[s0]}~{labels[s0 + w['train'] - 1]}"
+                row["test_period"] = f"{labels[s0 + w['train']]}~{labels[s0 + w['train'] + w['test'] - 1]}"
+                row["label"] = self._cfg_label(row["config"])
+            res["is_best_label"] = None if res["is_best"] is None else self._cfg_label(res["is_best"])
+            res.pop("oos_month_R", None)
+            res.pop("oos_month_n", None)
+            res["auto"] = self.wf is None
+            ex["wf"] = res
+
+        # ---- 组合（共享资金）
+        if self.portfolio is not None:
+            pf = _account.simulate_portfolio(legs, **self.portfolio)
+            viz["portfolio"] = {"ms": pf.pop("curve_ms"), "eq": pf.pop("curve_eq")}
+            ex["portfolio"] = pf
+        tm["extras"] = time.perf_counter() - t0
+        return ex, viz
+
+    def _heatmap(self, blk):
+        """两参数热力图（等权 mean R，只含合格配置）：取取值最多的两个维度，其余维度固定在基线。"""
+        names = list(self.grid_names) + list(_EXIT_FIELDS)
+        vals = [list(v) for v in self.grid_values] + [list(self.exits._lists[k]) for k in _EXIT_FIELDS]
+        shape = tuple(len(v) for v in vals)
+        z = np.asarray(blk["eq_grid"], dtype=float).reshape(shape)
+        sig_shape = tuple(len(v) for v in self.grid_values) or (1,)
+        bidx = tuple(np.unravel_index(self.base_idx, sig_shape))[:len(self.grid_values)] + \
+            tuple(np.unravel_index(self.base_exit, shape[len(self.grid_values):]))
+        dims = sorted([d for d in range(len(shape)) if shape[d] > 1], key=lambda d: -shape[d])[:2]
+        if not dims:
+            return None
+        sl = [bidx[d] if d not in dims else slice(None) for d in range(len(shape))]
+        m = z[tuple(sl)]
+        if len(dims) == 1:
+            m = m.reshape(1, -1)
+            ydim, xdim = None, dims[0]
+        else:
+            ydim, xdim = sorted(dims)
+        return {"x_name": names[xdim], "x_vals": [str(v) for v in vals[xdim]],
+                "y_name": names[ydim] if ydim is not None else "", "y_vals": [str(v) for v in vals[ydim]] if ydim is not None else [""],
+                "z": m.tolist(), "base": [bidx[ydim] if ydim is not None else 0, bidx[xdim]]}
+
+    def _extra_flags(self, ex: dict) -> list:
+        out = []
+        ctl = (ex.get("control") or {}).get("pooled")
+        if ctl and ctl.get("base_pct") is not None and ctl["base_pct"] < _CONTROL_PCT:
+            out.append(_stats.Flag("注意", "NOT_BEYOND_RANDOM",
+                                   f"基线合并 mean R 只超过 {ctl['base_pct']:.0%} 的随机进场对照（门槛 {_CONTROL_PCT:.0%}）："
+                                   f"同样的出场、成本和信号密度下，随机进场也常能做到这么好（已验证）"))
+        dsr = ex.get("dsr") or {}
+        if math.isfinite(dsr.get("dsr", float("nan"))) and dsr["dsr"] < _DSR_MIN:
+            out.append(_stats.Flag("注意", "DSR_FAIL",
+                                   f"DSR = {dsr['dsr']:.2f} < {_DSR_MIN}：按累计 {dsr['n_trials']} 次试验打折后，"
+                                   "基线的 Sharpe 不足以排除运气（已验证）"))
+        wf = ex.get("wf") or {}
+        if wf.get("windows") and math.isfinite(wf.get("oos_mean_R", float("nan"))) and wf["oos_mean_R"] <= 0 \
+                and math.isfinite(wf.get("is_best_mean_R", float("nan"))) and wf["is_best_mean_R"] > 0:
+            out.append(_stats.Flag("注意", "WF_OOS_NEG",
+                                   f"dev 段滚动前推：每次用过去挑参数、拿到下一段，合并 mean R = {wf['oos_mean_R']:+.3f}R ≤ 0，"
+                                   f"而全段最优配置样本内为 {wf['is_best_mean_R']:+.3f}R（已验证）"))
+        pf = ex.get("portfolio") or {}
+        if pf.get("n_liq"):
+            out.append(_stats.Flag("警报", "LIQUIDATION",
+                                   f"组合模拟（杠杆 {pf.get('leverage')}×）里有 {pf['n_liq']} 笔按 MAE 判断会被强平（推断：MAE 偏保守）"))
+        return out
 
     def _write_results(self, p, stamp, stats, mR, mN, labels, base, R=None) -> Path:
         rdir = self._out_dir() / "results" if self._ui is not None else self.dir / "results"
@@ -1351,6 +1527,9 @@ class Study:
                       "data_phase": audit_res.get("data_phase", "dev"),
                       "lookahead_coins": audit_res["lookahead"].get("coins", [])},
             "n_qualified": grid_info.get("n_qualified"),
+            "dsr": (R.get("dsr") or {}).get("dsr"),
+            "control_pct": ((R.get("control") or {}).get("pooled") or {}).get("base_pct"),
+            "wf_oos_mean_R": (R.get("wf") or {}).get("oos_mean_R"),
             "status": "ok",
             "report": str(report_path),
             "results": None if results_path is None else str(results_path),
@@ -1358,6 +1537,19 @@ class Study:
             **self._ui_fields(),
         }
         _append_line(self._exp_path(), rec)
+
+
+def _legs(symbols, per, trades_by_sym, tf, entry) -> list:
+    """每币基线逐笔的 MAE / MFE 与进出场时刻（组合模拟与风险统计共用）。"""
+    tf_ms = cfg.TF_MS[tf]
+    out = []
+    for sym in symbols:
+        tr = trades_by_sym[sym]
+        b = per[sym]["bars"]
+        mae, mfe = _account.excursions(tr, b.h, b.l, entry)
+        e_ms, x_ms = _account.trade_times(tr, b.ts, tf_ms, entry)
+        out.append({"sym": sym, "trades": tr, "entry_ms": e_ms, "exit_ms": x_ms, "mae": mae, "mfe": mfe})
+    return out
 
 
 def _stats_names():
@@ -1420,6 +1612,7 @@ class Result:
         self._study = study
         self._blk = blk
         self._per = per
+        self.extras = {}          # 稳健性与账户层（control / dsr / wf / risk / portfolio），由 Study._finish 填
 
     # ------------------------------------------------------------ 查询
     def _sym_index(self, sym) -> int:
@@ -1508,6 +1701,12 @@ class Result:
         m = self._study_metrics(si, pi, ei)
         m["label"] = f"{self._plabel(self.params[pi])} / {self.exit_labels[ei]}"
         return m
+
+    def portfolio(self, **kw) -> dict:
+        """多币共享资金的组合模拟（基线逐笔，事后计算）。参数见 vx.account.simulate_portfolio：
+        init、risk、max_pos、leverage、mmr。"""
+        legs = _legs(self.symbols, self._per, {s: self.base[s]["trades"] for s in self.symbols}, self.tf, self.entry)
+        return _account.simulate_portfolio(legs, **kw)
 
     def _plabel(self, p) -> str:
         d = p.as_dict()
