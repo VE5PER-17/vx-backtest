@@ -167,7 +167,8 @@ class Ctx:
         return self._memo(("bb", key, n, float(k)), lambda: ind.bbands(arr, n, k))
 
     def kama(self, n: int = 10, fast: int = 2, slow: int = 30, src="c"):
-        """Kaufman 自适应均线。预热 = 10 × slow（递推收敛的经验量级）。"""
+        """Kaufman 自适应均线。预热 = 10 × slow（递推收敛的经验量级）。行情长期横盘（ER → 0）时递推收敛很慢，
+        预热审计可能报不一致；这时用 ctx.need(更长, "kama") 加长预热。"""
         key, arr = self._src(src)
         self.need(max(ind._check_n(n) + 1, 10 * ind._check_n(slow)), f"kama({n},{fast},{slow})")
         return self._memo(("kama", key, n, fast, slow), lambda: ind.kama(arr, n, fast, slow))
@@ -179,7 +180,8 @@ class Ctx:
         return self._memo(("adx", n), lambda: ind.adx(self.h, self.l, self.c, n))
 
     def supertrend(self, n: int = 10, mult: float = 3.0):
-        """(line, trend)。预热 = rma 倍数 × n（ATR）+ 递推收敛余量 n。"""
+        """(line, trend)。预热 = rma 倍数 × n（ATR）+ 递推收敛余量 n。上下轨棘轮有路径依赖，不保证在预热内收敛；
+        预热审计报不一致时用 ctx.need(更长, "supertrend") 加长预热。"""
         n = ind._check_n(n)
         self.need(ind.WARM["rma"] * n + n, f"supertrend({n},{mult})")
         return self._memo(("st", n, float(mult)), lambda: ind.supertrend(self.h, self.l, self.c, n, mult))

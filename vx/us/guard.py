@@ -58,13 +58,13 @@ def check_access(phase, *, study_dir=None, unlock_note=None, force=False):
     p = resolve_phase(phase)
     sd = None if study_dir is None else str(study_dir)
     if p == "dev":
-        return _g.Grant("dev", sd, _g._now())
+        return _g._issue(_g.Grant("dev", sd, _g._now()))
     _g._raise_if_locked(p, study_dir, unlock_note, force)
     if p == "val":
         forced = bool(_g._flag_path(study_dir, "val").exists() and force)
         _g.record_access("val", study_dir, {"forced": forced, "unlock_note": unlock_note, "via": "us.check_access"})
-        return _g.Grant("val", sd, _g._now(), unlock_note, forced)
+        return _g._issue(_g.Grant("val", sd, _g._now(), unlock_note, forced))
     forced = bool(force and (__import__("pathlib").Path(study_dir) / ".vx" / "ref_used.json").exists())
     _g.record_access("ref", study_dir, {"forced": forced, "unlock_note": unlock_note,
                                         "via": "us.check_access", "phase": p})
-    return _g.Grant(p, sd, _g._now(), unlock_note, forced)
+    return _g._issue(_g.Grant(p, sd, _g._now(), unlock_note, forced))

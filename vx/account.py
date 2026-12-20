@@ -47,7 +47,8 @@ def excursions(trades, H, L, entry: str = "close") -> tuple[np.ndarray, np.ndarr
 
 
 def max_safe_leverage(trades, mae, mmr: float = DEFAULT_MMR) -> float:
-    """逐仓下不会被强平的最大杠杆 = 1 / (最大 MAE 比例 + 维持保证金率)。没有成交 → NaN。"""
+    """逐仓强平的边界杠杆 = 1 / (最大 MAE 比例 + 维持保证金率)：实际杠杆必须严格低于它（等于时最差那笔恰好触及强平，
+    simulate_portfolio 按 >= 判为强平）。没有成交 → NaN。"""
     tr = np.asarray(trades, dtype=float)
     if tr.shape[0] == 0:
         return float("nan")

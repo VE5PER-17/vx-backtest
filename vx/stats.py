@@ -444,10 +444,15 @@ _EULER = 0.5772156649015329
 
 
 def _month_returns(month_R, month_n, risk):
-    """月收益序列 risk * R_m（无成交的月记 0），覆盖全部月份。"""
-    r = np.asarray(month_R, dtype=float)
-    nm = np.asarray(month_n, dtype=float)
-    return np.where(nm > 0, risk * r, 0.0)
+    """一个配置的月收益序列 risk * R_m：与 monthly_sharpe 同口径，只取第一个到最后一个有成交的月
+    （中间无成交的月记 0；预热期、上市前和最后一笔之后的空月不算）。"""
+    r = np.asarray(month_R, dtype=float).reshape(-1)
+    nm = np.asarray(month_n, dtype=float).reshape(-1)
+    traded = np.flatnonzero(nm > 0)
+    if traded.size == 0:
+        return np.zeros(0)
+    seg = slice(int(traded[0]), int(traded[-1]) + 1)
+    return np.where(nm[seg] > 0, risk * r[seg], 0.0)
 
 
 def _sr_moments(x):
@@ -465,7 +470,7 @@ def _sr_moments(x):
 def deflated_sharpe(month_R, month_n, trial_month_R, trial_month_n, n_trials, risk=0.01) -> dict:
     """Bailey & López de Prado (2014) 的 Deflated Sharpe Ratio。
 
-    观测 = 被评估配置的月收益（risk × 月 R 合计，无成交月记 0）；
+    观测 = 被评估配置的月收益（risk × 月 R 合计；第一个到最后一个有成交的月，中间无成交月记 0）；
     SR0 = 在 n_trials 次独立试验下、纯运气能达到的最大 Sharpe 的期望：
         SR0 = sqrt(V) * ((1-γ) Φ⁻¹(1 - 1/N) + γ Φ⁻¹(1 - 1/(N e)))
     V = 本次各试验配置（trial_month_*，形状 [C, M]）的非年化 Sharpe 方差；少于 2 个有效配置时
@@ -486,9 +491,10 @@ def deflated_sharpe(month_R, month_n, trial_month_R, trial_month_n, n_trials, ri
     denom = 1.0 - g3 * sr + (g4 - 1.0) / 4.0 * sr * sr
     if not denom > 0:
         return out
-    tr = _month_returns(trial_month_R, trial_month_n, risk)
-    tr = tr.reshape(-1, tr.shape[-1]) if tr.ndim > 1 else tr.reshape(1, -1)
-    srs = np.array([_sr_moments(row)[0] for row in tr], dtype=float)
+    tR = np.asarray(trial_month_R, dtype=float)
+    tN = np.asarray(trial_month_n, dtype=float)
+    tR, tN = tR.reshape(-1, tR.shape[-1]), tN.reshape(-1, tN.shape[-1])
+    srs = np.array([_sr_moments(_month_returns(a, b, risk))[0] for a, b in zip(tR, tN)], dtype=float)
     srs = srs[np.isfinite(srs)]
     if srs.size >= 2 and srs.var(ddof=1) > 0:
         V, src = float(srs.var(ddof=1)), f"{srs.size} 个配置的 Sharpe 方差"
@@ -506,10 +512,11 @@ def deflated_sharpe(month_R, month_n, trial_month_R, trial_month_n, n_trials, ri
 # ---------------------------------------------------------------- 滚动前推（只用已算好的月度数组）
 
 def walk_forward(month_R, month_n, qualified, train: int, test: int, min_trades: int) -> dict:
-    """dev 段内的滚动前推：每个训练窗按「合并 mean R」选配置（训练窗总笔数 >= min_trades，且是合格配置），
+    """dev 段内的滚动前推：每个训练窗按「合并 mean R」选配置（只看训练窗：训练窗总笔数 >= min_trades），
     记录它在紧接着的测试窗里的结果；窗口每次前移 test 个月。
 
-    month_R / month_n：[C, M]（各币已合并）；qualified：bool[C]。
+    month_R / month_n：[C, M]（各币已合并）；qualified：bool[C]，只用于全段最优（is_best，样本内对照）——
+    它按全段笔数判定，含测试窗信息，所以不参与各窗口的选择。
     返回 dict(windows=[...], oos_mean_R, oos_n, oos_t, oos_month_R, oos_month_n, is_best, is_best_mean_R,
     frac_pos, n_distinct, top_share)；没有完整窗口时 windows 为空、其余为 NaN。
     """
@@ -536,7 +543,7 @@ def walk_forward(month_R, month_n, qualified, train: int, test: int, min_trades:
     while s + train + test <= M:
         tr_sl, te_sl = slice(s, s + train), slice(s + train, s + train + test)
         rn, nn = r[:, tr_sl].sum(axis=1), nm[:, tr_sl].sum(axis=1)
-        score = np.where(q & (nn >= min_trades), _div(rn, nn), -np.inf)
+        score = np.where(nn >= min_trades, _div(rn, nn), -np.inf)
         score = np.where(np.isfinite(score), score, -np.inf)
         if np.isfinite(score).any():
             c = int(np.argmax(score))

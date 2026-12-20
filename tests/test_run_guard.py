@@ -167,6 +167,12 @@ def test_grant_skips_recheck_in_data_loaders(tmp_path, monkeypatch):
     # 没有令牌时照旧检查：第二次 check_access 被拒
     with pytest.raises(PhaseLocked):
         Dmod.load_bars("BTC", "1H", "val", study_dir=tmp_path)
+    # 自己构造的同值令牌不算数
+    import dataclasses
+    with pytest.raises(TypeError):
+        Dmod.load_bars("BTC", "1H", "val", grant=dataclasses.replace(g))
+    with pytest.raises(TypeError):
+        Dmod.load_bars("BTC", "1H", "ref", grant=guard.Grant("ref", None, ""))
 
 
 def test_grant_for_other_phase_falls_back_to_check(tmp_path, monkeypatch):

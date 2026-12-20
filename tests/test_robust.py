@@ -7,7 +7,7 @@ import pytest
 
 from vx import account, control, stats
 from vx._layout import (E_CLOSE, E_LIMIT, T_DIST, T_ENTRY_BAR, T_ENTRY_FILL, T_EXIT_BAR, T_NCOL, T_R, T_SIDE,
-                        TP_R)
+                        TP_ABS, TP_R)
 
 
 # ---------------------------------------------------------------- DSR
@@ -59,8 +59,20 @@ def test_walk_forward_respects_qualified_and_min_trades():
     n = np.array([[1.0] * 10, [10.0] * 10])
     w = stats.walk_forward(r, n, np.array([True, True]), train=4, test=2, min_trades=20)
     assert {x["config"] for x in w["windows"]} == {1}          # 配置 0 训练窗只有 4 笔
+    # qualified 按全段判定（含测试窗信息），只影响全段最优 is_best，不参与各窗口的选择
     w2 = stats.walk_forward(r, n * 10, np.array([False, True]), train=4, test=2, min_trades=1)
-    assert {x["config"] for x in w2["windows"]} == {1}
+    assert {x["config"] for x in w2["windows"]} == {0} and w2["is_best"] == 1
+
+
+def test_dsr_ignores_empty_months_outside_trading_span():
+    rng = np.random.default_rng(1)
+    mR = rng.normal(0.5, 3.0, 40)
+    mN = np.full(40, 5.0)
+    pad = lambda a: np.concatenate([np.zeros(12), a, np.zeros(6)])   # 预热期与最后一笔之后的空月
+    a = stats.deflated_sharpe(mR, mN, mR[None, :], mN[None, :], n_trials=1)
+    b = stats.deflated_sharpe(pad(mR), pad(mN), pad(mR)[None, :], pad(mN)[None, :], n_trials=1)
+    assert b["T"] == 40 and b["dsr"] == pytest.approx(a["dsr"], rel=1e-12)
+    assert b["sr_annual"] == pytest.approx(stats.monthly_sharpe(pad(mR), pad(mN)), rel=1e-12)
 
 
 def test_walk_forward_too_short_has_no_windows():
@@ -145,6 +157,21 @@ def test_random_signals_skip_when_prices_only_on_signal_bars():
     nm = _NM(sig, sl_px, sl_abs=True)
     assert control.random_signals(nm, np.full(n, 100.0), np.zeros(n, np.int32), 0, E_CLOSE, 1.0,
                                   np.random.default_rng(0)) is None
+
+
+def test_random_signals_need_tp_when_baseline_sets_tp_only_on_signal_bars():
+    n = 2000
+    sig = np.zeros(n, np.int8)
+    sig[100::40] = 1
+    tp = np.full(n, np.nan)
+    tp[sig != 0] = 110.0                                            # 止盈只在信号根有值：随机根配不上同样的出场
+    nm = _NM(sig, np.ones(n), tp=tp, tp_mode=TP_ABS)
+    assert control.random_signals(nm, np.full(n, 100.0), np.zeros(n, np.int32), 0, E_CLOSE, 1.0,
+                                  np.random.default_rng(0)) is None
+    tp_all = np.full(n, 110.0)                                       # 每根都有止盈：可以构造，且随机根都有有效止盈
+    out = control.random_signals(_NM(sig, np.ones(n), tp=tp_all, tp_mode=TP_ABS), np.full(n, 100.0),
+                                 np.zeros(n, np.int32), 0, E_CLOSE, 1.0, np.random.default_rng(0))
+    assert out is not None and np.isfinite(tp_all[out != 0]).all()
 
 
 def test_candidates_limit_price_side():

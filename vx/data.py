@@ -334,7 +334,7 @@ def _granted(grant, p: str) -> bool:
     """grant 是 guard.Grant 且阶段相同 → True（调用方跳过 check_access）；None 或阶段不同 → False。"""
     if grant is None:
         return False
-    if not isinstance(grant, guard.Grant):
+    if not guard.issued(grant):
         raise TypeError("grant 必须是 guard.check_access 返回的 Grant（不能自己构造）。")
     return grant.phase == p
 

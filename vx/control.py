@@ -3,14 +3,15 @@
 做法（每个币分别做，种子固定）：
 1. 取基线 Intent 的信号根（>= warm），统计每个月的信号根数和全段的做多比例 p。
 2. 每个月放同样多的随机信号，方向按 p 独立随机抽取，位置随机放在“该方向所需的数组都有效”的根上
-   （止损距离 / 止损价在正确一侧、委托价在正确一侧、止盈有效；且 >= warm、不是最后一根）。
+   （止损距离 / 止损价在正确一侧、委托价在正确一侧；基线在该方向设了止盈时止盈也必须有效；且 >= warm、不是最后一根）。
 3. 止损、止盈、委托价、信号平仓、结构位、出场配置、成本全部沿用基线，走同一个撮合内核。
 重复 n 次，得到随机进场的 mean R 分布；报告基线在其中的百分位。
 
 注意：方向不能按月保留。基线某个月多做多，往往是因为这个月价格后来涨了；把“这个月做多”挪到同月更早的根上
 就等于提前知道了方向（前视）。所以只按月保留信号密度，方向只保留全段比例。
 
-候选根不足（例如止损价只在信号根上有定义）时跳过并写明原因：这种策略无法这样构造对照。
+候选根不足（例如止损价 / 止盈 / 委托价只在信号根上有定义，包括用 (多, 空) 元组给出的字段——元组按信号方向合并，
+非信号根为 NaN）时跳过并写明原因：这种策略无法这样构造对照。合并比较只用没跳过的币（基线也只合并这些币）。
 随机组是对照，不是候选，不计入试验次数。
 """
 from __future__ import annotations
@@ -22,8 +23,9 @@ from vx._layout import E_LIMIT, E_STOP, TP_ABS, TP_DIST, T_GROSS_MID, T_ENTRY_FI
 MIN_CAND_RATIO = 3.0          # 候选根数至少是需要放置的信号数的 3 倍，否则视为无法随机化
 
 
-def candidates(nm, c, warm: int, side: int, entry_mode: int, sl_mult: float) -> np.ndarray:
-    """方向 side 上可以放随机信号的根（bool[n]）。"""
+def candidates(nm, c, warm: int, side: int, entry_mode: int, sl_mult: float, need_tp: bool = False) -> np.ndarray:
+    """方向 side 上可以放随机信号的根（bool[n]）。need_tp：基线在该方向的信号根上设了止盈，
+    则随机根也必须有有效止盈（否则对照的出场与基线不同）。"""
     n = c.shape[0]
     ok = np.zeros(n, dtype=bool)
     ok[warm:n - 1] = True
@@ -41,7 +43,7 @@ def candidates(nm, c, warm: int, side: int, entry_mode: int, sl_mult: float) -> 
             tp = nm.tp
             fin = np.isfinite(tp)
             good = (side * (tp - c) > 0) if nm.tp_mode == TP_ABS else (tp > 0)
-            ok &= ~fin | good          # NaN = 这根不设止盈，允许
+            ok &= (fin & good) if need_tp else (~fin | good)   # 基线不设止盈的方向：NaN 允许
     return ok
 
 
@@ -55,7 +57,9 @@ def random_signals(nm, c, month_of_bar, warm: int, entry_mode: int, sl_mult: flo
     if idx.size == 0:
         return out
     p_long = float((sig[idx] > 0).mean())
-    cand = {side: np.flatnonzero(candidates(nm, c, warm, side, entry_mode, sl_mult)) for side in (1, -1)}
+    has_tp = nm.tp is not None and nm.tp_mode in (TP_ABS, TP_DIST)
+    need_tp = {side: bool(has_tp and np.isfinite(np.asarray(nm.tp)[idx[sig[idx] == side]]).any()) for side in (1, -1)}
+    cand = {side: np.flatnonzero(candidates(nm, c, warm, side, entry_mode, sl_mult, need_tp[side])) for side in (1, -1)}
     need_side = {1: p_long * idx.size, -1: (1 - p_long) * idx.size}
     for side in (1, -1):
         if need_side[side] > 0 and cand[side].size < MIN_CAND_RATIO * need_side[side]:

@@ -1435,9 +1435,14 @@ class Study:
             raw = _control.run_control(inputs, n_draws=self.control, entry_mode=ENTRY_MODES[self.entry],
                                        sl_mult=float(cfgs[be][C_SL_MULT]), seed=0, workers=min(8, os.cpu_count() or 1))
             pe = blk["per_symbol"]
-            ex["control"] = _control.summarize(raw, {s: pe[s]["mean_R"] for s in syms}, blk["pooled"]["mean_R"],
+            kept = [s for s in syms if "skipped" not in raw["per_symbol"][s]]
+            rs = [base[s]["trades"][:, T_R] for s in kept]
+            nk = sum(len(r) for r in rs)
+            base_pooled = float(sum(r.sum() for r in rs) / nk) if nk else float("nan")   # 与对照同一组币
+            ex["control"] = _control.summarize(raw, {s: pe[s]["mean_R"] for s in syms}, base_pooled,
                                                {s: pe[s].get("gross_bp", float("nan")) for s in syms})
-            viz["control"] = {"pooled": raw["pooled_mean_R"], "base": blk["pooled"]["mean_R"]}
+            ex["control"]["pooled_symbols"] = kept
+            viz["control"] = {"pooled": raw["pooled_mean_R"], "base": base_pooled}
 
         # ---- DSR（合并的基线月度序列；V 取本次合格配置）
         qual = np.isfinite(np.asarray(blk["eq_grid"], dtype=float)).reshape(-1)
@@ -1506,11 +1511,12 @@ class Study:
                                    f"DSR = {dsr['dsr']:.2f} < {_DSR_MIN}：按累计 {dsr['n_trials']} 次试验打折后，"
                                    "基线的 Sharpe 不足以排除运气（已验证）"))
         wf = ex.get("wf") or {}
-        if wf.get("windows") and math.isfinite(wf.get("oos_mean_R", float("nan"))) and wf["oos_mean_R"] <= 0 \
-                and math.isfinite(wf.get("is_best_mean_R", float("nan"))) and wf["is_best_mean_R"] > 0:
+        if wf.get("windows") and math.isfinite(wf.get("oos_mean_R", float("nan"))) and wf["oos_mean_R"] <= 0:
+            ib = wf.get("is_best_mean_R", float("nan"))
+            tail = f"，而全段最优配置样本内为 {ib:+.3f}R" if math.isfinite(ib) else ""
             out.append(_stats.Flag("注意", "WF_OOS_NEG",
-                                   f"dev 段滚动前推：每次用过去挑参数、拿到下一段，合并 mean R = {wf['oos_mean_R']:+.3f}R ≤ 0，"
-                                   f"而全段最优配置样本内为 {wf['is_best_mean_R']:+.3f}R（已验证）"))
+                                   f"dev 段滚动前推：每次用过去挑参数、拿到下一段，合并 mean R = {wf['oos_mean_R']:+.3f}R ≤ 0"
+                                   f"{tail}（已验证）"))
         pf = ex.get("portfolio") or {}
         if pf.get("n_liq"):
             out.append(_stats.Flag("警报", "LIQUIDATION",
@@ -1724,7 +1730,7 @@ class Result:
         return rows
 
     def top(self, k: int = 10) -> list:
-        """排名前 k 的配置：按等权 mean_R（只计 n >= min_trades 的币）降序；plateau 为平台分列。"""
+        """排名前 k 的配置（只含合格配置）：先按平台分（自己 + 相邻配置的等权 mean_R 中位数）降序，同分按等权 mean_R。"""
         if k > _TOP_KEPT:
             raise ValueError(f"top(k) 最多 {_TOP_KEPT}，收到 {k}。")
         return self._blk["top"][:k]

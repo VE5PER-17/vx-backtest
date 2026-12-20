@@ -537,7 +537,9 @@ def _sec_robust(R, syms):
                          f"{_bp(d.get('base_gross_bp'))} / {_bp(d.get('gross_bp_p50'))}", ""])
         pl = _as_dict(ctl.get("pooled"))
         if pl:
-            rows.append(["合并", _pct(pl.get("base_pct")), _R(pl.get("p50")), _R(pl.get("p95")), _NA, ""])
+            kept = ctl.get("pooled_symbols") or []
+            note = "" if len(kept) == len(syms) else f"只合并 {'、'.join(kept)}（与随机组同一组币）"
+            rows.append(["合并", _pct(pl.get("base_pct")), _R(pl.get("p50")), _R(pl.get("p95")), _NA, note])
         lines += _table(["币", "基线超过随机组的比例", "随机 p50", "随机 p95", "毛 bp 基线 / 随机中位", "备注"], rows)
         lines += ["", "（已验证：随机组用同一内核逐笔撮合；不计入试验次数。）", ""]
     dsr = R.get("dsr")

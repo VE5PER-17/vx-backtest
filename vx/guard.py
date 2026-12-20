@@ -40,6 +40,19 @@ class Grant:
     forced: bool = False
 
 
+_ISSUED: dict = {}          # id -> Grant：只有 check_access 签发的令牌才算数（自己构造的同值对象不行）
+
+
+def _issue(g: Grant) -> Grant:
+    _ISSUED[id(g)] = g
+    return g
+
+
+def issued(g) -> bool:
+    """g 是否是本进程里 check_access 签发的令牌。"""
+    return isinstance(g, Grant) and _ISSUED.get(id(g)) is g
+
+
 def _ms(date_str) -> int | None:
     if date_str is None:
         return None
@@ -189,15 +202,15 @@ def check_access(phase, *, study_dir=None, unlock_note=None, force=False) -> Gra
     p = resolve_phase(phase)
     sd = None if study_dir is None else str(study_dir)
     if p == "dev":
-        return Grant("dev", sd, _now())
+        return _issue(Grant("dev", sd, _now()))
 
     _raise_if_locked(p, study_dir, unlock_note, force)
     if p == "val":
         forced = bool(_flag_path(study_dir, "val").exists() and force)
         record_access("val", study_dir, {"forced": forced, "unlock_note": unlock_note, "via": "check_access"})
-        return Grant("val", sd, _now(), unlock_note, forced)
+        return _issue(Grant("val", sd, _now(), unlock_note, forced))
 
     forced = bool(force and (Path(study_dir) / '.vx' / 'ref_used.json').exists())
     record_access("ref", study_dir, {"forced": forced,
                                      "unlock_note": unlock_note, "via": "check_access", "phase": p})
-    return Grant(p, sd, _now(), unlock_note, forced)
+    return _issue(Grant(p, sd, _now(), unlock_note, forced))
