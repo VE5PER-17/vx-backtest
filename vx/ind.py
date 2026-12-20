@@ -1,4 +1,5 @@
-"""指标库（numba）。所有指标都是因果的：第 t 根的结果只用 0..t 的数据；开头不足窗口的部分为 NaN。
+"""指标库（numba）。基础指标：ema / rma / sma / atr / rsi / 滚动窗口 / shift / 摆动点；
+组合指标：macd / bbands / kama / adx / supertrend / rolling_vwap。所有指标都是因果的：第 t 根的结果只用 0..t 的数据；开头不足窗口的部分为 NaN。
 
 约定：
 - 输入：一维数组（非 float64 自动转换）。输出：新数组。bool 输入的 shift 填 False，其余填 NaN。
@@ -325,3 +326,171 @@ def pivot_low(l, left: int, right: int):
     """摆动低点（见模块 docstring 的判定）。返回 (price, idx)，对齐到确认时刻 i+right。"""
     left, right = _check_lr(left, right)
     return _pivot_loop(_f64(l), left, right, False)
+
+
+# ---------------------------------------------------------------- 组合指标（都由上面的基础指标拼成，因果）
+def macd(c, fast: int = 12, slow: int = 26, signal: int = 9):
+    """MACD：line = ema(c, fast) − ema(c, slow)；signal = ema(line, signal)；hist = line − signal。
+    ema 用本库约定（SMA 种子），与 TradingView 的种子方式不同，开头一段数值会有差异，收敛后一致。"""
+    fast, slow, signal = _check_n(fast), _check_n(slow), _check_n(signal)
+    if fast >= slow:
+        raise ValueError(f"macd 要求 fast < slow，收到 fast={fast}, slow={slow}。")
+    line = ema(c, fast) - ema(c, slow)
+    sig = ema(line, signal)
+    return line, sig, line - sig
+
+
+@nb.njit(cache=True)
+def _roll_pstd(x, n):
+    m = x.shape[0]
+    out = np.full(m, np.nan)
+    for i in range(n - 1, m):
+        s = 0.0
+        bad = False
+        for k in range(i - n + 1, i + 1):
+            if np.isnan(x[k]):
+                bad = True
+                break
+            s += x[k]
+        if bad:
+            continue
+        mu = s / n
+        ss = 0.0
+        for k in range(i - n + 1, i + 1):
+            d = x[k] - mu
+            ss += d * d
+        out[i] = np.sqrt(ss / n)
+    return out
+
+
+def bbands(c, n: int = 20, k: float = 2.0):
+    """布林带：mid = sma(c, n)，upper / lower = mid ± k × 总体标准差（ddof=0，与 TradingView 相同）。"""
+    n = _check_n(n)
+    c = _f64(c)
+    mid = rolling_mean(c, n)
+    sd = _roll_pstd(c, n)
+    return mid, mid + k * sd, mid - k * sd
+
+
+@nb.njit(cache=True)
+def _kama_loop(c, n, fast_sc, slow_sc):
+    m = c.shape[0]
+    out = np.full(m, np.nan)
+    run = 0                        # 连续有效值个数
+    for t in range(m):
+        if np.isnan(c[t]):
+            run = 0
+            continue
+        run += 1
+        if run < n + 1:
+            continue
+        if run == n + 1:
+            out[t - 1] = c[t - 1]  # 种子：第一个完整窗口前一根的收盘
+        vol = 0.0
+        for k in range(t - n + 1, t + 1):
+            vol += abs(c[k] - c[k - 1])
+        er = abs(c[t] - c[t - n]) / vol if vol > 0 else 0.0
+        sc = (er * (fast_sc - slow_sc) + slow_sc) ** 2
+        out[t] = out[t - 1] + sc * (c[t] - out[t - 1])
+    return out
+
+
+def kama(c, n: int = 10, fast: int = 2, slow: int = 30) -> np.ndarray:
+    """Kaufman 自适应均线：ER = |c[t] − c[t−n]| / Σ|Δc|（n 根）；sc = (ER·(2/(fast+1) − 2/(slow+1)) + 2/(slow+1))²。
+    种子 = 第一个完整窗口前一根的收盘；输入出现 NaN 后重新种子。"""
+    n, fast, slow = _check_n(n), _check_n(fast), _check_n(slow)
+    return _kama_loop(_f64(c), n, 2.0 / (fast + 1), 2.0 / (slow + 1))
+
+
+def adx(h, l, c, n: int = 14):
+    """Wilder ADX。返回 (adx, plus_di, minus_di)。+DM / −DM / TR 用 rma（SMA 种子；比值与 Wilder 的求和种子相同）。"""
+    n = _check_n(n)
+    h, l, c = _f64(h), _f64(l), _f64(c)
+    m = h.shape[0]
+    up = np.full(m, np.nan)
+    dn = np.full(m, np.nan)
+    if m > 1:
+        u = h[1:] - h[:-1]
+        d = l[:-1] - l[1:]
+        up[1:] = np.where((u > d) & (u > 0), u, 0.0)
+        dn[1:] = np.where((d > u) & (d > 0), d, 0.0)
+    tr = true_range(h, l, c)
+    tr[0] = np.nan                       # 第 0 根没有 ±DM，TR 同样从第 1 根开始，三者对齐
+    atr_ = rma(tr, n)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        pdi = 100.0 * rma(up, n) / atr_
+        mdi = 100.0 * rma(dn, n) / atr_
+        s = pdi + mdi
+        dx = np.where(s > 0, 100.0 * np.abs(pdi - mdi) / np.where(s > 0, s, 1.0), 0.0)
+    dx = np.where(np.isnan(pdi) | np.isnan(mdi), np.nan, dx)
+    return rma(dx, n), pdi, mdi
+
+
+@nb.njit(cache=True)
+def _supertrend_loop(hl2, c, atr_, mult):
+    m = c.shape[0]
+    line = np.full(m, np.nan)
+    trend = np.zeros(m, dtype=np.int8)
+    up_p = np.nan
+    dn_p = np.nan
+    tr_p = 0
+    for t in range(m):
+        a = atr_[t]
+        if np.isnan(a) or np.isnan(c[t]):
+            up_p = np.nan
+            dn_p = np.nan
+            tr_p = 0
+            continue
+        up = hl2[t] - mult * a
+        dn = hl2[t] + mult * a
+        if tr_p != 0:
+            if c[t - 1] > up_p:
+                up = max(up, up_p)
+            if c[t - 1] < dn_p:
+                dn = min(dn, dn_p)
+            if tr_p == -1 and c[t] > dn_p:
+                tr = 1
+            elif tr_p == 1 and c[t] < up_p:
+                tr = -1
+            else:
+                tr = tr_p
+        else:
+            tr = 1
+        line[t] = up if tr == 1 else dn
+        trend[t] = tr
+        up_p, dn_p, tr_p = up, dn, tr
+    return line, trend
+
+
+def supertrend(h, l, c, n: int = 10, mult: float = 3.0):
+    """Supertrend（TradingView 同款递推）。返回 (line, trend)，trend = +1 多 / −1 空 / 0 无定义。
+    ATR 用 Wilder ATR（本库 atr）。递推有路径依赖：起点不同，开头一段可能不同，之后收敛。"""
+    n = _check_n(n)
+    h, l, c = _f64(h), _f64(l), _f64(c)
+    return _supertrend_loop((h + l) / 2.0, c, atr(h, l, c, n), float(mult))
+
+
+@nb.njit(cache=True)
+def _roll_vwap(tp, v, n):
+    m = tp.shape[0]
+    out = np.full(m, np.nan)
+    for i in range(n - 1, m):
+        sv = 0.0
+        spv = 0.0
+        bad = False
+        for k in range(i - n + 1, i + 1):
+            if np.isnan(tp[k]) or np.isnan(v[k]):
+                bad = True
+                break
+            sv += v[k]
+            spv += tp[k] * v[k]
+        if not bad and sv > 0:
+            out[i] = spv / sv
+    return out
+
+
+def rolling_vwap(h, l, c, vol, n: int) -> np.ndarray:
+    """滚动 VWAP：n 根（含当根）典型价 (h+l+c)/3 按成交量加权。窗口成交量为 0 → NaN。"""
+    n = _check_n(n)
+    h, l, c, vol = _f64(h), _f64(l), _f64(c), _f64(vol)
+    return _roll_vwap((h + l + c) / 3.0, vol, n)

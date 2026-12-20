@@ -154,6 +154,42 @@ class Ctx:
         self.need(ind.WARM["rolling"] * n, f"rolling_std({n})")
         return self._memo(("rstd", k, n), lambda: ind.rolling_std(arr, n))
 
+    def macd(self, fast: int = 12, slow: int = 26, signal: int = 9, src="c"):
+        """(line, signal, hist)。预热 = ema 倍数 × (slow + signal)。"""
+        k, arr = self._src(src)
+        self.need(ind.WARM["ema"] * (ind._check_n(slow) + ind._check_n(signal)), f"macd({fast},{slow},{signal})")
+        return self._memo(("macd", k, fast, slow, signal), lambda: ind.macd(arr, fast, slow, signal))
+
+    def bbands(self, n: int = 20, k: float = 2.0, src="c"):
+        """(mid, upper, lower)，总体标准差。预热 n。"""
+        key, arr = self._src(src)
+        self.need(ind._check_n(n), f"bbands({n},{k})")
+        return self._memo(("bb", key, n, float(k)), lambda: ind.bbands(arr, n, k))
+
+    def kama(self, n: int = 10, fast: int = 2, slow: int = 30, src="c"):
+        """Kaufman 自适应均线。预热 = 10 × slow（递推收敛的经验量级）。"""
+        key, arr = self._src(src)
+        self.need(max(ind._check_n(n) + 1, 10 * ind._check_n(slow)), f"kama({n},{fast},{slow})")
+        return self._memo(("kama", key, n, fast, slow), lambda: ind.kama(arr, n, fast, slow))
+
+    def adx(self, n: int = 14):
+        """(adx, plus_di, minus_di)。预热 = 2 × rma 倍数 × n（两层 Wilder 平滑）。"""
+        n = ind._check_n(n)
+        self.need(2 * ind.WARM["rma"] * n, f"adx({n})")
+        return self._memo(("adx", n), lambda: ind.adx(self.h, self.l, self.c, n))
+
+    def supertrend(self, n: int = 10, mult: float = 3.0):
+        """(line, trend)。预热 = rma 倍数 × n（ATR）+ 递推收敛余量 n。"""
+        n = ind._check_n(n)
+        self.need(ind.WARM["rma"] * n + n, f"supertrend({n},{mult})")
+        return self._memo(("st", n, float(mult)), lambda: ind.supertrend(self.h, self.l, self.c, n, mult))
+
+    def vwap(self, n: int):
+        """滚动 VWAP（n 根，含当根）。预热 n。"""
+        n = ind._check_n(n)
+        self.need(n, f"vwap({n})")
+        return self._memo(("vwap", n), lambda: ind.rolling_vwap(self.h, self.l, self.c, self.vol, n))
+
     def pivot_high(self, left: int, right: int):
         """(price, idx)，对齐到确认时刻 i+right。预热 left+right+1。"""
         l_, r_ = ind._check_lr(left, right)
