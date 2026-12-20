@@ -247,11 +247,7 @@ def _dense_one(signals, bars, params, nk, ff, k: int, W: int, F: int):
 
 def _run_dense(signals, bars, params, nk, ff, cands, warm: int, window, F: int, scale: float):
     base = window if window is not None else max(3 * int(warm), DENSE_BASE_WARM)
-    out = []
-    for k in cands:
-        W = min(int(k), int(base * scale))
-        out.append((k, _dense_one(signals, bars, params, nk, ff, int(k), W, F)))
-    return out
+    return [(k, _dense_one(signals, bars, params, nk, ff, int(k), min(int(k), int(base * scale)), F)) for k in cands]
 
 
 def _count_valid(res) -> int:
@@ -259,7 +255,7 @@ def _count_valid(res) -> int:
 
 
 def audit_lookahead(signals, bars, params, *, norm_kwargs=None, n_cuts=6, seed=0,
-                    n_sig_cuts=48, window=None, future=200) -> dict:
+                    n_sig_cuts=48, window=None, future=200, full=None, full_warm=None) -> dict:
     """前视审计：全前缀截断 + 信号根加密截断。
 
     1. 全前缀截断（n_cuts 个随机点 + n-2 + 一个不落在高周期边界上的点）：截到第 k 根重算，比较 [0..k]。
@@ -269,6 +265,8 @@ def audit_lookahead(signals, bars, params, *, norm_kwargs=None, n_cuts=6, seed=0
        窗口左端对齐到 UTC 日界，回看 W = min(k, max(3×全量 warm, 2000))（有效点少于 8 个时加倍重试一次），
        右侧多给 future 根未来（到数据末尾为止）。
     任何一个有效点不一致即 fail。诊断沿用 future_bars / full_sample / htf_partial / other 的分类。
+    full / full_warm：调用方已在同一份 bars 上算好的全量 NormIntent 与 ctx.warm（省一次全量重算）。
+    full_warm 可以偏大（多个参数共用一个 Ctx 时是各参数的最大值），只会让加密窗口的回看更长。
     """
     nk = dict(norm_kwargs or {})
     n_cuts = _check_int("n_cuts", n_cuts, 1)
@@ -280,8 +278,12 @@ def audit_lookahead(signals, bars, params, *, norm_kwargs=None, n_cuts=6, seed=0
     if n < 100:
         raise ValueError(f"前视审计至少需要 100 根 K 线，当前 {n} 根。修复：使用更长的数据区间。")
 
-    full_ctx = _ctx_for(bars)
-    full = normalize(signals(full_ctx, params), full_ctx, **nk)
+    if full is None:
+        full_ctx = _ctx_for(bars)
+        full = normalize(signals(full_ctx, params), full_ctx, **nk)
+        full_warm = full_ctx.warm
+    elif full_warm is None:
+        raise ValueError("给了 full 就必须同时给 full_warm（全量计算时 ctx.warm 的值）。")
     ff = full.fields()
     names = list(ff)
     cuts = _pick_cuts(bars, n_cuts, int(seed))
@@ -295,19 +297,21 @@ def audit_lookahead(signals, bars, params, *, norm_kwargs=None, n_cuts=6, seed=0
         return {"n_sig_cuts": int(n_valid), "sig_cut_bad": int(n_bad), "sig_cuts": list(dense_k)}
 
     # ---- 1. 全前缀截断
-    for k in cuts:
+    def _prefix(k):
         sub = bars.window(None, int(bars.ts[k]) + 1)
         if sub.n != k + 1:
             raise RuntimeError(f"内部错误：截断到第 {k} 根时得到 {sub.n} 根，应为 {k + 1} 根。")
         try:
             cctx = _ctx_for(sub)
-            cn = normalize(signals(cctx, params), cctx, **nk)
+            return normalize(signals(cctx, params), cctx, **nk).fields()
         except Exception as e:  # noqa: BLE001 - 原样包装后继续抛出
             raise CutRunError(
                 f"策略在「截断到第 {k} 根」（只给前 {k + 1} 根数据）重算时抛出 {type(e).__name__}：{e}。"
                 f"这通常说明策略在访问未来位置（如越界的 c[t+1]、未来的下标），也可能是策略本身有 bug。"
                 f"请检查策略里的下标与 shift 用法。") from e
-        cf = cn.fields()
+
+    for k in cuts:
+        cf = _prefix(k)
         if set(cf) != set(ff):
             return {
                 "status": "fail", "kind": "other",
@@ -342,10 +346,10 @@ def audit_lookahead(signals, bars, params, *, norm_kwargs=None, n_cuts=6, seed=0
         if not dense_k:
             dense_note = "没有信号（进场与出场信号全为空），无法做信号根加密检查。"
         else:
-            dres = _run_dense(signals, bars, params, nk, ff, dense_k, full_ctx.warm, window, future, 1.0)
+            dres = _run_dense(signals, bars, params, nk, ff, dense_k, full_warm, window, future, 1.0)
             nv = _count_valid(dres)
             if nv < DENSE_MIN_VALID:
-                dres2 = _run_dense(signals, bars, params, nk, ff, dense_k, full_ctx.warm, window, future, 2.0)
+                dres2 = _run_dense(signals, bars, params, nk, ff, dense_k, full_warm, window, future, 2.0)
                 if _count_valid(dres2) > nv:
                     dres = dres2
             for k, r in dres:
@@ -423,7 +427,7 @@ def audit_lookahead(signals, bars, params, *, norm_kwargs=None, n_cuts=6, seed=0
 
 
 # ---------------------------------------------------------------- 预热审计
-def audit_warmup(signals, bars, params, warm, *, norm_kwargs=None) -> dict:
+def audit_warmup(signals, bars, params, warm, *, norm_kwargs=None, full=None) -> dict:
     """起点平移法的预热审计。
 
     从更晚的起点 m 重算：第 m + warm 根之后的输出应与原始计算一致。
@@ -445,8 +449,9 @@ def audit_warmup(signals, bars, params, warm, *, norm_kwargs=None) -> dict:
             "sig_mismatch": 0, "sig_mismatch_frac": 0.0, "max_rel_err": 0.0, "shift": m,
         }
 
-    full_ctx = _ctx_for(bars)
-    full = normalize(signals(full_ctx, params), full_ctx, **nk)
+    if full is None:                       # 调用方可传入同一份 bars 上已算好的全量结果（结果相同，省一次重算）
+        full_ctx = _ctx_for(bars)
+        full = normalize(signals(full_ctx, params), full_ctx, **nk)
     sub = bars.window(int(bars.ts[m]), None)
     if sub.n != n - m:
         raise RuntimeError(f"内部错误：平移 {m} 根后得到 {sub.n} 根，应为 {n - m} 根。")

@@ -23,7 +23,7 @@ import os
 import re
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -75,7 +75,8 @@ _TOP_KEPT = 50
 _AUDIT_MAX_COINS = 3          # 前视审计最多覆盖的币数（优先 BTC、ETH，再按列表顺序）
 _AUDIT_NSIG_BASE = 32         # 基线参数的信号根加密截断数（checks.audit_lookahead 的 n_sig_cuts）
 _AUDIT_NSIG_EDGE = 8          # 网格首尾两组参数的信号根加密截断数
-_AUDIT_THREADS = 1            # 审计线程数：固定 1。策略函数可能有共享状态，不并行调用；扫描是 nogil 的，仍与审计同时进行
+_AUDIT_THREADS = 8            # 审计线程数上限：每个币一个线程（各自构造 Ctx）。要求策略函数不依赖可变的全局状态
+_PREP_THREADS = 8             # 准备阶段（加载 + 求 Intent）线程数上限：每个币一个线程
 _END_HEAVY_SHARE = 0.20       # 段末强平那一笔 |R| 占该币 Σ|R| 的比例超过它就报 END_HEAVY
 _WF_DEFAULT = {"train": 24, "test": 6}      # dev 段滚动前推的默认窗口（月）
 _PORTFOLIO_KEYS = {"init", "risk", "max_pos", "leverage", "mmr"}
@@ -181,16 +182,42 @@ def _same_rest(a, b) -> bool:
     return True
 
 
+def _arr_sig(a, memo: dict):
+    """数组的廉价指纹：dtype、形状、约 4096 个等距抽样元素的哈希。同一个数组对象只算一次。
+    只用来分桶；桶内仍用 _same_rest 精确比较，所以指纹碰撞不影响结果。"""
+    if a is None:
+        return None
+    k = id(a)
+    if k not in memo:
+        x = np.asarray(a).reshape(-1)
+        step = max(1, x.shape[0] // 4096)
+        h = hashlib.blake2b(np.ascontiguousarray(x[::step]).tobytes(), digest_size=12).digest()
+        memo[k] = (str(x.dtype), x.shape[0], h, a)        # 保存 a 本身，防止 id 被复用
+    return memo[k][:3]
+
+
+def _norm_key(nm, memo: dict) -> tuple:
+    """NormIntent 除 sig 外的分桶键。"""
+    return (bool(nm.sl_abs), int(nm.tp_mode), bool(nm.use_x), int(nm.lvl_mode),
+            tuple(_arr_sig(getattr(nm, name), memo)
+                  for name in ("sl", "tp", "px", "atr", "xl", "xs", "lvl_l", "lvl_s", "lsn_l", "lsn_s", "lchk")))
+
+
 def _group_norms(norms) -> list:
-    """返回 [[组内的参数下标...], ...]：组内除 sig 外完全相同。"""
+    """返回 [[组内的参数下标...], ...]：组内除 sig 外完全相同。先按抽样指纹分桶，再精确确认；
+    组的顺序与成员顺序与逐个两两比较的结果相同（按第一次出现排序）。"""
+    buckets: dict = {}
+    memo: dict = {}
     reps: list = []
     groups: list = []
     for i, nm in enumerate(norms):
-        for gi, rep in enumerate(reps):
-            if _same_rest(rep, nm):
+        cand = buckets.setdefault(_norm_key(nm, memo), [])
+        for gi in cand:
+            if _same_rest(reps[gi], nm):
                 groups[gi].append(i)
                 break
         else:
+            cand.append(len(reps))
             reps.append(nm)
             groups.append([i])
     return groups
@@ -673,57 +700,70 @@ class Study:
             raise IntentError(f"币 {sym}、参数 {label}：{e}") from e
 
     # ------------------------------------------------------------ 第一步：加载与求意图
+    def _prepare_one(self, sym, p, grant, start_ms, end_ms, norm_kw) -> tuple:
+        """单个币：加载 K 线与资金费、逐个参数求 Intent、定预热。返回 (数据字典, 加载耗时, 信号耗时)。"""
+        t0 = time.perf_counter()
+        b = _data.load_bars(sym, self.tf, p, grant=grant)
+        if end_ms is not None and b.n and int(b.ts[-1]) >= end_ms:
+            b = b.window(None, end_ms)
+        if b.n == 0:
+            raise _data.DataError(f"币 {sym} 在 {self.tf} 上没有数据（阶段 {p}）。请检查源数据与阶段切分。")
+        fts, frate = _data.load_funding(sym, p, grant=grant)
+        cost = cfg.cost_for(sym, self.costs)
+        fc = cost["funding"]
+        rate, cov = _data.funding_rate_array(
+            b, fts, frate,
+            default_rate=float(fc["default_rate"]),
+            interval_ms=int(round(float(fc["interval_hours"]) * _MS_HOUR)),
+            missing=str(fc["missing"]))
+        t_load = time.perf_counter() - t0
+
+        t1 = time.perf_counter()
+        ctx = Ctx(b)
+        norms = [self._one_intent(sym, ctx, params, norm_kw) for params in self.params]
+        t_sig = time.perf_counter() - t1
+
+        ts_idx = 0 if self._trade_start_ms is None else int(np.searchsorted(b.ts, self._trade_start_ms, "left"))
+        ph_idx = 0 if start_ms is None else int(np.searchsorted(b.ts, start_ms, "left"))
+        ctx_txt = ("信号指标预热：" + ctx.warm_reasons[0][1]) if ctx.warm_reasons else "信号指标预热"
+        options = [
+            (int(self.warm), f"Study(warm={self.warm})"),
+            (int(ctx.warm), ctx_txt),
+            (ts_idx, f"trade_start={self.trade_start}"),
+            (ph_idx, f"阶段起点 {p} = {_utc_day(start_ms)}" if start_ms is not None else "阶段起点（dev 无）"),
+        ]
+        warm_bars, warm_reason = options[0]
+        for v, why in options[1:]:
+            if v > warm_bars:
+                warm_bars, warm_reason = v, why
+        if warm_bars == 0:
+            warm_reason = "无额外预热"
+        d = {"bars": b, "norms": norms, "rate": rate, "cov": cov, "cost": cost,
+             "warm": int(warm_bars), "warm_reason": warm_reason, "ctx_warm": int(ctx.warm),
+             "ts_idx": ts_idx, "ph_idx": ph_idx,
+             "signal_stats": [_intent.signal_stats(nm, ctx) for nm in norms]}
+        return d, t_load, t_sig
+
     def _prepare(self, p: str, grant, tm: dict, on_ready=None) -> dict:
+        """各币并行准备（每个币一个线程、各自的 Ctx；numpy 运算会释放 GIL）。结果按 symbols 顺序排列，
+        与串行逐字节相同。on_ready 在每个币准备好时调用（流水线：该币的审计可以先开始）。"""
         start_ms, end_ms = _guard.phase_bounds_ms(p)
         norm_kw = self._norm_kw()
-        per: dict = {}
         tm.setdefault("load", 0.0)
         tm.setdefault("signals", 0.0)
-        for sym in self.symbols:
-            t0 = time.perf_counter()
-            b = _data.load_bars(sym, self.tf, p, grant=grant)
-            if end_ms is not None and b.n and int(b.ts[-1]) >= end_ms:
-                b = b.window(None, end_ms)
-            if b.n == 0:
-                raise _data.DataError(f"币 {sym} 在 {self.tf} 上没有数据（阶段 {p}）。请检查源数据与阶段切分。")
-            fts, frate = _data.load_funding(sym, p, grant=grant)
-            cost = cfg.cost_for(sym, self.costs)
-            fc = cost["funding"]
-            rate, cov = _data.funding_rate_array(
-                b, fts, frate,
-                default_rate=float(fc["default_rate"]),
-                interval_ms=int(round(float(fc["interval_hours"]) * _MS_HOUR)),
-                missing=str(fc["missing"]))
-            tm["load"] += time.perf_counter() - t0
-
-            t1 = time.perf_counter()
-            ctx = Ctx(b)
-            norms = [self._one_intent(sym, ctx, params, norm_kw) for params in self.params]
-            tm["signals"] += time.perf_counter() - t1
-
-            ts_idx = 0 if self._trade_start_ms is None else int(np.searchsorted(b.ts, self._trade_start_ms, "left"))
-            ph_idx = 0 if start_ms is None else int(np.searchsorted(b.ts, start_ms, "left"))
-            ctx_txt = ("信号指标预热：" + ctx.warm_reasons[0][1]) if ctx.warm_reasons else "信号指标预热"
-            options = [
-                (int(self.warm), f"Study(warm={self.warm})"),
-                (int(ctx.warm), ctx_txt),
-                (ts_idx, f"trade_start={self.trade_start}"),
-                (ph_idx, f"阶段起点 {p} = {_utc_day(start_ms)}" if start_ms is not None else "阶段起点（dev 无）"),
-            ]
-            warm_bars, warm_reason = options[0]
-            for v, why in options[1:]:
-                if v > warm_bars:
-                    warm_bars, warm_reason = v, why
-            if warm_bars == 0:
-                warm_reason = "无额外预热"
-
-            per[sym] = {"bars": b, "norms": norms, "rate": rate, "cov": cov, "cost": cost,
-                        "warm": int(warm_bars), "warm_reason": warm_reason, "ctx_warm": int(ctx.warm),
-                        "ts_idx": ts_idx, "ph_idx": ph_idx,
-                        "signal_stats": [_intent.signal_stats(nm, ctx) for nm in norms]}
-            if on_ready is not None:
-                on_ready(sym, per[sym])     # 流水线：这个币准备好了就可以开始审计（不等其他币）
-        return per
+        out: dict = {}
+        n_thr = min(len(self.symbols), _PREP_THREADS)
+        with ThreadPoolExecutor(max_workers=max(1, n_thr)) as ex:
+            futs = {ex.submit(self._prepare_one, sym, p, grant, start_ms, end_ms, norm_kw): sym for sym in self.symbols}
+            for fu in as_completed(futs):
+                sym = futs[fu]
+                d, t_load, t_sig = fu.result()
+                tm["load"] += t_load
+                tm["signals"] += t_sig
+                out[sym] = d
+                if on_ready is not None:
+                    on_ready(sym, d)
+        return {sym: out[sym] for sym in self.symbols}
 
     # ------------------------------------------------------------ 第二步：审计
     def _audit_plan(self) -> dict:
@@ -736,10 +776,10 @@ class Study:
         if sym in plan["coin_set"]:
             for i, nsig in plan["pars"]:
                 r = _checks.audit_lookahead(self.signals, d["bars"], self.params[i], norm_kwargs=plan["norm_kw"],
-                                            n_sig_cuts=nsig)
+                                            n_sig_cuts=nsig, full=d["norms"][i], full_warm=d["ctx_warm"])
                 la.append((i, nsig, r))
         r = _checks.audit_warmup(self.signals, d["bars"], self.params[self.base_idx], warm=d["warm"],
-                                 norm_kwargs=plan["norm_kw"])
+                                 norm_kwargs=plan["norm_kw"], full=d["norms"][self.base_idx])
         return la, r
 
     def _audit_pipeline(self, mode: str):
@@ -747,7 +787,7 @@ class Study:
         if mode == "off":
             return None, None, None
         plan = self._audit_plan()
-        pool = ThreadPoolExecutor(max_workers=_AUDIT_THREADS)
+        pool = ThreadPoolExecutor(max_workers=max(1, min(len(self.symbols), _AUDIT_THREADS)))
         pre: dict = {}
 
         def on_ready(sym, d):
