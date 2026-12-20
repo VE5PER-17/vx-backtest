@@ -14,6 +14,7 @@ dependencies = ["numpy>=1.26", "numba>=0.59", "pandas>=2.0", "scipy>=1.10", "pyy
 [project.optional-dependencies]
 us = ["pyarrow>=14"]
 test = ["pytest>=7"]
+xcheck = ["vectorbt>=0.26"]
 
 [tool.setuptools.packages.find]
 include = ["vx*"]
@@ -23,3 +24,4 @@ vx = ["templates/*", "ui/static/*", "ui/static/vendor/*", "ui/serve.sh"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning:vectorbt.*", "ignore::FutureWarning:vectorbt.*"]
