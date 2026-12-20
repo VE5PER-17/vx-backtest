@@ -1,0 +1,19 @@
+# 成本档。研究里用 costs="名字" 选择；不得为改善结果而修改。
+# status 为 placeholder_unverified 时，报告会自动标注「成本为占位值，未核实」。
+profiles:
+  default:
+    status: placeholder_unverified
+    note: "占位成本：吃单 0.06%/边；滑点 BTC/ETH 2bp、其他 10bp；挂单费率按吃单计"
+    fee_taker: 0.0006
+    fee_maker: 0.0006
+    slip: {BTC: 0.0002, ETH: 0.0002, default: 0.0010}
+    slip_limit: 0.0
+    funding: {default_rate: 0.0001, interval_hours: 8, missing: default}
+  legacy_validation:
+    status: legacy
+    note: "第二档示例：吃单 0.05% + 滑点 0.02%，所有币相同"
+    fee_taker: 0.0005
+    fee_maker: 0.0002
+    slip: {default: 0.0002}
+    slip_limit: 0.0002
+    funding: {default_rate: 0.0001, interval_hours: 8, missing: default}

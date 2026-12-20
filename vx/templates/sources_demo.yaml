@@ -1,0 +1,26 @@
+# 合成数据（python -m vx init --demo 生成）。与真实市场无关，只用于示例与测试。
+sources:
+  BTC:
+    1H: {path: data/demo/BTC_1H.csv, cols: {ts: ts, o: o, h: h, l: l, c: c, vol: vol, confirm: confirm}}
+    4H: {path: data/demo/BTC_4H.csv, cols: {ts: ts, o: o, h: h, l: l, c: c, vol: vol, confirm: confirm}}
+    funding: {path: data/demo/BTC_funding.csv, cols: {ts: ts, rate: rate}}
+  ETH:
+    1H: {path: data/demo/ETH_1H.csv, cols: {ts: ts, o: o, h: h, l: l, c: c, vol: vol, confirm: confirm}}
+    4H: {path: data/demo/ETH_4H.csv, cols: {ts: ts, o: o, h: h, l: l, c: c, vol: vol, confirm: confirm}}
+    funding: {path: data/demo/ETH_funding.csv, cols: {ts: ts, rate: rate}}
+  SOL:
+    1H: {path: data/demo/SOL_1H.csv, cols: {ts: ts, o: o, h: h, l: l, c: c, vol: vol, confirm: confirm}}
+    4H: {path: data/demo/SOL_4H.csv, cols: {ts: ts, o: o, h: h, l: l, c: c, vol: vol, confirm: confirm}}
+    funding: {path: data/demo/SOL_funding.csv, cols: {ts: ts, rate: rate}}
+  XRP:
+    1H: {path: data/demo/XRP_1H.csv, cols: {ts: ts, o: o, h: h, l: l, c: c, vol: vol, confirm: confirm}}
+    4H: {path: data/demo/XRP_4H.csv, cols: {ts: ts, o: o, h: h, l: l, c: c, vol: vol, confirm: confirm}}
+    funding: {path: data/demo/XRP_funding.csv, cols: {ts: ts, rate: rate}}
+  BTC21:
+    cost_as: BTC
+    1m: {path: data/demo/BTC21_1m.csv.gz, cols: {ts: ts_ms, o: o, h: h, l: l, c: c, vol: vol}}
+    funding: {path: data/demo/BTC_funding.csv, cols: {ts: ts, rate: rate}}
+  ETH21:
+    cost_as: ETH
+    1m: {path: data/demo/ETH21_1m.csv.gz, cols: {ts: ts_ms, o: o, h: h, l: l, c: c, vol: vol}}
+    funding: {path: data/demo/ETH_funding.csv, cols: {ts: ts, rate: rate}}

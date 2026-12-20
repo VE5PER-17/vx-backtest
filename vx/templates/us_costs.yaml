@@ -1,0 +1,20 @@
+# 美股成本。不得为改善结果而修改。数值为示例档位（每股 0.005 平台费 + 0.003 交收费，每单最低 1 美元；
+# 监管费按 2026 年费率），使用前请按自己的券商核对。
+broker_median:
+  status: example_unverified
+  per_share: 0.0050            # 平台费（长桥固定式）
+  min_per_order: 1.00
+  max_pct_of_value: 0.005      # 平台费上限：成交额的 0.5%（来源之一提到，推断）
+  clearing_per_share: 0.0030   # 交收费，按股数，买卖双边
+  clearing_min: 0.01
+regulatory:                    # 只对卖出收取（做空开仓 = 卖出，也收）
+  sec_fee_rate: 0.0000206      # 每 1 美元卖出金额（IBKR 官网 12-13；2026-04-04 起生效）。回测全程用这个现行费率（简化）
+  finra_taf_per_share: 0.000195   # 2026 年费率（富途页面转引）；每笔上限见下
+  finra_taf_max: 9.79
+  cat_fee_per_share: 0.000003  # FINRA CAT 费，按股数（IBKR 官网）
+spread:
+  source: clean/costs/spread_monthly.parquet   # 实测半价差中位数，按股票、按月份
+  apply: each_side_on_taker   # 市价/止损单每边付半价差；限价单成交不付价差
+borrow:
+  short_borrow_annual: 0.0025  # 占位值，未核实：易借股票年化 0.25%，只对隔夜空头计
+  status: placeholder_unverified

@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vx-backtest"
+version = "0.2.0"
+description = "Fast, audited bar-level backtesting for crypto perpetuals and US equities: lookahead audit, phase locks, trial accounting, random-entry controls."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26", "numba>=0.59", "pandas>=2.0", "scipy>=1.10", "pyyaml>=6.0"]
+
+[project.optional-dependencies]
+us = ["pyarrow>=14"]
+test = ["pytest>=7"]
+
+[tool.setuptools.packages.find]
+include = ["vx*"]
+
+[tool.setuptools.package-data]
+vx = ["templates/*", "ui/static/*", "ui/static/vendor/*", "ui/serve.sh"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.nbi
+*.nbc
+.pytest_cache/
+.vx_store/
+.vx/
+*.egg-info/
+build/
+dist/
+.DS_Store
+reports/
+results/
+experiments*.jsonl

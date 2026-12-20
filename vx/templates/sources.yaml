@@ -1,0 +1,12 @@
+# 数据源登记：每个 (币, 周期) 的源文件与列名映射。path 相对于 vx.yaml 所在目录（也可以写绝对路径）。
+# 未登记的 (币, 周期) 会由同币更低周期重采样得到。funding：列 ts,rate；rate[t] 为该次结算的费率。
+# 有 confirm 列时只保留 confirm==1 的行（丢掉未走完的 K 线）。
+sources: {}
+# 例子：
+#   BTC:
+#     1H: {path: data/BTC-USDT-SWAP_1H.csv, cols: {ts: ts, o: o, h: h, l: l, c: c, vol: vol, confirm: confirm}}
+#     1m: {path: data/BTC-USDT-SWAP_1m.csv.gz, cols: {ts: ts_ms, o: o, h: h, l: l, c: c, vol: vol}}
+#     funding: {path: data/BTC-USDT-SWAP_funding.csv, cols: {ts: ts, rate: rate}}
+#   BTC21:            # 别名：同一个币的另一份数据，成本按 cost_as 指向的币计
+#     cost_as: BTC
+#     1m: {path: data/BTC_1m_long.csv.gz, cols: {ts: ts_ms, o: o, h: h, l: l, c: c, vol: vol}}

@@ -1,0 +1,12 @@
+# vx 项目配置。路径都相对于本文件所在目录。说明见 vx/project.py。
+sources: config/sources.yaml       # 数据源登记：币 × 周期 → 文件与列名
+splits: config/splits.yaml         # 阶段切分：dev（开发）/ val（验证，每个研究一次）/ ref（留出，锁死）/ fwd（前向）
+costs: config/costs.yaml           # 成本档（研究里只能按名字选，不能临时改）
+store: .vx_store                   # 运行时生成的 npy 仓库（可以删，会自动重建）
+access_log: config/access_log.jsonl   # val / ref 解锁记录（只追加）
+studies: studies                   # 研究目录：vx.ui 扫描 studies/*/study.py
+splits_mirror: []                  # 可选：要求日期与本项目切分一致的其他切分文件
+us:                                # 可选：美股模块
+  splits: config/us_splits.yaml
+  costs: config/us_costs.yaml
+  data_root: data/us

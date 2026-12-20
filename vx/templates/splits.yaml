@@ -1,0 +1,8 @@
+# 阶段切分。时间为 UTC，按 K 线开盘时间归属，区间左闭右开。
+# 先定好再看数据；之后不得为改善结果而修改。
+phases:
+  dev: {start: null,         end: "2024-07-01"}                 # 开发段：随便跑
+  val: {start: "2024-07-01", end: "2025-12-01", once: true}     # 验证段：每个研究只跑一次
+  ref: {start: "2025-12-01", end: "2026-12-01", locked: true}   # 留出段：锁死，需显式解锁
+  fwd: {start: "2026-12-01", end: null,         locked: true}   # 前向段：只给前向检验
+aliases: {discovery: dev, validation: val, holdout: ref, forward: fwd}
