@@ -50,8 +50,11 @@ def test_rolling_mean_std_sma_vs_pandas(n):
     s = pd.Series(x)
     np.testing.assert_allclose(ind.rolling_mean(x, n), s.rolling(n, min_periods=n).mean().to_numpy(),
                                rtol=1e-10, atol=1e-12, equal_nan=True)
-    np.testing.assert_allclose(ind.rolling_std(x, n), s.rolling(n, min_periods=n).std().to_numpy(),
-                               rtol=1e-9, atol=1e-12, equal_nan=True)
+    # 标准差的参照用逐窗口精确计算：pandas 的滚动方差是累加算法，误差随版本变化（2.3 在 n=2 时可到 1e-9）
+    from numpy.lib.stride_tricks import sliding_window_view
+    exact = np.full(x.shape[0], np.nan)
+    exact[n - 1:] = sliding_window_view(x, n).std(axis=1, ddof=1)
+    np.testing.assert_allclose(ind.rolling_std(x, n), exact, rtol=1e-12, atol=1e-12, equal_nan=True)
     np.testing.assert_allclose(ind.sma(x, n), s.rolling(n, min_periods=n).mean().to_numpy(),
                                rtol=1e-10, atol=1e-12, equal_nan=True)
 
