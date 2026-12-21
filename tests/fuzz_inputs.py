@@ -12,7 +12,7 @@ _VX_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)
 if _VX_DIR not in sys.path:
     sys.path.insert(0, _VX_DIR)
 
-from _layout import (  # noqa: E402
+from vx._layout import (  # noqa: E402
     C_BE_OFF, C_BE_R, C_NCFG, C_PT_FRAC, C_PT_R, C_SL_MULT, C_TIME_MINR, C_TIME_N, C_TP_R,
     C_TRAIL_MULT, C_TRAIL_START,
     E_CLOSE, E_LIMIT, E_NEXT_OPEN, E_STOP,

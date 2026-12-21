@@ -1,19 +1,13 @@
-"""纯 Python 撮合参考实现（只依据 vx/SEMANTICS.md 写成，与任何 numba 内核互相独立）。
+"""纯 Python 撮合参考实现（只依据 docs/SEMANTICS.md 写成，与任何 numba 内核互相独立）。
 
 写法：朴素的 for 循环逐根 K 线走 A→G，仓位是一个 dict，未成交委托也是一个 dict。
 浮点表达式的运算顺序照 SEMANTICS.md 的写法。
 """
 import math
-import os
-import sys
 
 import numpy as np
 
-_VX_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
-if _VX_DIR not in sys.path:
-    sys.path.insert(0, _VX_DIR)
-
-from _layout import (  # noqa: E402
+from vx._layout import (  # 只取常量（列下标、枚举），不用 vx 的任何撮合代码
     C_BE_OFF, C_BE_R, C_NCFG, C_PT_FRAC, C_PT_R, C_SL_MULT, C_TIME_MINR, C_TIME_N, C_TP_R,
     C_TRAIL_MULT, C_TRAIL_START,
     E_CLOSE, E_LIMIT, E_NEXT_OPEN, E_STOP,
