@@ -2,7 +2,7 @@
 
 **快，而且不让你骗自己的回测引擎。** Fast, audited bar-level backtesting for crypto perpetuals and US equities.
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/speed_dark.svg"><img src="docs/img/speed_light.svg" alt="Time for 1,000 backtests: vx 8 threads 20 ms, vx 1 thread 113 ms, vectorbt 4.5 s, pure Python 27.8 s" width="860"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/speed_dark.svg"><img src="docs/img/speed_light.svg" alt="Time for 1,000 backtests: vx 8 threads 20 ms, vx 1 thread 113 ms, vectorbt 4.5 s, pure Python 27.8 s" width="900"></picture></p>
 
 [中文](#中文) | [English](#english)
 
@@ -49,10 +49,11 @@ vx 是一个面向**系统化交易研究**的 Python 回测引擎，针对加�
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_top_dark.png"><img src="docs/img/report_top_light.png" alt="报告首页：警报、按币结果、权益曲线"></picture>
 
-<table>
-<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_control_dark.png"><img src="docs/img/report_control_light.png" alt="随机进场对照：基线在 100 组随机进场里的位置"></picture></td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_heatmap_dark.png"><img src="docs/img/report_heatmap_light.png" alt="参数热力图：等权平均 R，基线加框"></picture></td></tr>
-<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_mae_dark.png"><img src="docs/img/report_mae_light.png" alt="MAE / MFE 散点与最大安全杠杆"></picture></td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_portfolio_dark.png"><img src="docs/img/report_portfolio_light.png" alt="多币共享资金的组合权益"></picture></td></tr>
-</table>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_control_dark.png"><img src="docs/img/report_control_light.png" alt="随机进场对照：基线在 100 组随机进场里的位置"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_mae_dark.png"><img src="docs/img/report_mae_light.png" alt="MAE / MFE 散点与最大安全杠杆"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_portfolio_dark.png"><img src="docs/img/report_portfolio_light.png" alt="多币共享资金的组合权益"></picture>
 
 ### 安装与上手
 
@@ -155,10 +156,11 @@ Every run writes a Markdown report and a self-contained HTML report (inline SVG,
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_top_dark.png"><img src="docs/img/report_top_light.png" alt="Report overview: flags, per-symbol results, equity curves"></picture>
 
-<table>
-<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_control_dark.png"><img src="docs/img/report_control_light.png" alt="Random-entry control: baseline vs 100 random-entry runs"></picture></td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_heatmap_dark.png"><img src="docs/img/report_heatmap_light.png" alt="Parameter heatmap: equal-weight mean R, baseline boxed"></picture></td></tr>
-<tr><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_mae_dark.png"><img src="docs/img/report_mae_light.png" alt="MAE / MFE scatter and max safe leverage"></picture></td><td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_portfolio_dark.png"><img src="docs/img/report_portfolio_light.png" alt="Shared-capital portfolio equity"></picture></td></tr>
-</table>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_control_dark.png"><img src="docs/img/report_control_light.png" alt="Random-entry control: baseline vs 100 random-entry runs"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_mae_dark.png"><img src="docs/img/report_mae_light.png" alt="MAE / MFE scatter and max safe leverage"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/report_portfolio_dark.png"><img src="docs/img/report_portfolio_light.png" alt="Shared-capital portfolio equity"></picture>
 
 ### Quick start
 
