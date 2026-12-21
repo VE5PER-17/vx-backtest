@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 324" width="860" height="324" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+<text x="0" y="18" font-size="15" font-weight="600" fill="#efefef">Time for 1,000 backtests (lower is better)</text>
+<line x1="190.0" y1="38" x2="190.0" y2="228" stroke="#3a3a3a" stroke-width="1"/>
+<text x="190.0" y="246" font-size="12" text-anchor="middle" fill="#9c9c9c">10 ms</text>
+<line x1="295.0" y1="38" x2="295.0" y2="228" stroke="#3a3a3a" stroke-width="1"/>
+<text x="295.0" y="246" font-size="12" text-anchor="middle" fill="#9c9c9c">100 ms</text>
+<line x1="400.0" y1="38" x2="400.0" y2="228" stroke="#3a3a3a" stroke-width="1"/>
+<text x="400.0" y="246" font-size="12" text-anchor="middle" fill="#9c9c9c">1 s</text>
+<line x1="505.0" y1="38" x2="505.0" y2="228" stroke="#3a3a3a" stroke-width="1"/>
+<text x="505.0" y="246" font-size="12" text-anchor="middle" fill="#9c9c9c">10 s</text>
+<line x1="610.0" y1="38" x2="610.0" y2="228" stroke="#3a3a3a" stroke-width="1"/>
+<text x="610.0" y="246" font-size="12" text-anchor="middle" fill="#9c9c9c">100 s</text>
+<path d="M190.0,57.0 h27.3 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-27.3 z" fill="#338ced"/>
+<text x="178" y="72.0" font-size="13.5" text-anchor="end" fill="#efefef" font-weight="600">vx · 8 threads</text>
+<text x="229.3" y="72.0" font-size="13" fill="#efefef" paint-order="stroke" stroke="#0d1117" stroke-width="5" stroke-linejoin="round"><tspan font-weight="600">20 ms</tspan><tspan fill="#9c9c9c"></tspan></text>
+<path d="M190.0,103.0 h106.6 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-106.6 z" fill="#338ced"/>
+<text x="178" y="118.0" font-size="13.5" text-anchor="end" fill="#efefef" font-weight="600">vx · 1 thread</text>
+<text x="308.6" y="118.0" font-size="13" fill="#efefef" paint-order="stroke" stroke="#0d1117" stroke-width="5" stroke-linejoin="round"><tspan font-weight="600">113 ms</tspan><tspan fill="#9c9c9c"></tspan></text>
+<path d="M190.0,149.0 h274.5 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-274.5 z" fill="#6b6b6b"/>
+<text x="178" y="164.0" font-size="13.5" text-anchor="end" fill="#efefef" font-weight="400">vectorbt 1.2.2</text>
+<text x="476.5" y="164.0" font-size="13" fill="#efefef" paint-order="stroke" stroke="#0d1117" stroke-width="5" stroke-linejoin="round"><tspan font-weight="600">4.5 s</tspan><tspan fill="#9c9c9c">  40× slower than vx · 1 thread</tspan></text>
+<path d="M190.0,195.0 h357.6 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-357.6 z" fill="#6b6b6b"/>
+<text x="178" y="210.0" font-size="13.5" text-anchor="end" fill="#efefef" font-weight="400">pure Python (same rules)</text>
+<text x="559.6" y="210.0" font-size="13" fill="#efefef" paint-order="stroke" stroke="#0d1117" stroke-width="5" stroke-linejoin="round"><tspan font-weight="600">27.8 s</tspan><tspan fill="#9c9c9c">  246× slower (extrapolated)</tspan></text>
+<text x="0" y="280" font-size="11.5" fill="#9c9c9c">43,800 hourly bars · 10 signal params × 100 stop/target pairs · fees + slippage · per-config trade count and mean return</text>
+<text x="0" y="298" font-size="11.5" fill="#9c9c9c">Intel(R) Core(TM) i7-14700KF · median of 5 runs after JIT warm-up · reproduce: bench/bench_speed.py</text>
+<text x="0" y="316" font-size="11.5" fill="#9c9c9c">With 10 unrelated random signal sets instead (no shared trades to reuse): vx · 1 thread 296 ms, vx · 8 threads 44 ms, vectorbt 4.4 s (15× / 99×)</text>
+</svg>

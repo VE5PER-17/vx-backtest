@@ -83,6 +83,19 @@ def _legend(items) -> str:
         f'<span><i style="background:var({c})"></i>{_e(n)}</span>' for n, c in items) + "</div>"
 
 
+def _spread(ys, gap: float, lo: float, hi: float) -> list:
+    """把末端标签的 y 坐标错开，相邻至少 gap，并保持在 [lo, hi] 内（按原顺序返回）。"""
+    order = sorted(range(len(ys)), key=lambda i: ys[i])
+    out = list(ys)
+    for a, b in zip(order, order[1:]):            # 自上而下推开
+        out[b] = max(out[b], out[a] + gap)
+    if order and out[order[-1]] > hi:             # 超出底部：自下而上整体往上收
+        out[order[-1]] = hi
+        for a, b in zip(order[::-1], order[::-1][1:]):
+            out[b] = min(out[b], out[a] - gap)
+    return [min(max(y, lo), hi) for y in out]
+
+
 def _equity(viz, syms) -> str:
     """每币基线 1% 风险复利权益（按进场时间）；最多画前 8 个币。"""
     series = []
@@ -104,11 +117,12 @@ def _equity(viz, syms) -> str:
     xl = [(t, _day(t)[:7]) for t in np.linspace(xlo, xhi, 6)]
     fr, sx, sy = _frame(w, h, pad, xlo, xhi, ylo, yhi, ylab_fmt="{:.2f}", xlabels=xl)
     parts = [fr, f'<line x1="{pad[0]}" x2="{w - pad[1]}" y1="{sy(1.0):.1f}" y2="{sy(1.0):.1f}" stroke="var(--axis)" stroke-dasharray="3 3"/>']
-    for name, col, x, e in series:
+    lab_y = _spread([sy(e[-1]) + 4 for *_, e in series], gap=14.0, lo=pad[2] + 10, hi=h - pad[3] - 6)
+    for (name, col, x, e), ly in zip(series, lab_y):
         step = max(1, len(x) // 1500)
         pts = " ".join(f"{sx(a):.1f},{sy(b):.1f}" for a, b in zip(x[::step], e[::step]))
         parts.append(f'<polyline fill="none" stroke="var({col})" stroke-width="2" points="{pts}"><title>{_e(name)} 期末 {e[-1]:.3f}×</title></polyline>'
-                     f'<text class="lab" x="{sx(x[-1]) + 4:.1f}" y="{sy(e[-1]) + 4:.1f}">{_e(name)} {e[-1]:.2f}×</text>')
+                     f'<text class="lab" x="{sx(x[-1]) + 4:.1f}" y="{ly:.1f}">{_e(name)} {e[-1]:.2f}×</text>')
     svg = f'<svg viewBox="0 0 {w} {h}" width="100%" role="img" aria-label="权益曲线">{"".join(parts)}</svg>'
     return _legend([(n, c) for n, c, *_ in series]) + svg + \
         '<p class="cap">每笔按 1% 风险复利，按进场时间排序；纵轴为权益倍数（已验证：来自基线逐笔 R）。</p>'
@@ -118,7 +132,7 @@ def _years(by_year, syms) -> str:
     years = sorted({int(y) for s in syms for y in (by_year.get(s) or {})})
     if not years:
         return ""
-    w, h, pad = 1000, 240, (56, 12, 12, 26)
+    w, h, pad = 1000, 240, (56, 34, 12, 26)
     vals = [[(by_year.get(s) or {}).get(y, {}).get("mean_R", float("nan")) for s in syms[:8]] for y in years]
     flat = [v for row in vals for v in row if math.isfinite(v)] or [0.0]
     ylo, yhi = min(min(flat), 0.0), max(max(flat), 0.0)
@@ -176,7 +190,7 @@ def _heatmap(hm) -> str:
         parts.append(f'<text x="{L + j * cw + cw / 2}" y="{T + ny * ch + 16}" text-anchor="middle">{_e(hm["x_vals"][j])}</text>')
     parts.append(f'<text x="{L}" y="14">{_e(hm["y_name"])} ↓ ／ {_e(hm["x_name"])} →</text>')
     return f'<svg viewBox="0 0 {w} {h}" width="{min(w, 1000)}" role="img" aria-label="参数热力图">{"".join(parts)}</svg>' + \
-        '<p class="cap">各币等权 mean R（只含合格配置）；其他参数固定在基线；黑框 = 基线。蓝为正、红为负（已验证）。</p>'
+        '<p class="cap">各币等权 mean R（只含合格配置）；其他参数固定在基线；加框 = 基线。蓝为正、红为负（已验证）。</p>'
 
 
 def _hist(vals, marker=None, marker_name="", xlab="R", bins=40) -> str:
@@ -243,7 +257,7 @@ def _curve(ms, eq, label) -> str:
         return ""
     x = np.asarray(ms, dtype=float)
     y = np.asarray(eq, dtype=float)
-    w, h, pad = 1000, 240, (56, 12, 12, 26)
+    w, h, pad = 1000, 240, (56, 34, 12, 26)
     fr, sx, sy = _frame(w, h, pad, x[0], x[-1], min(y.min(), y[0]), y.max(), ylab_fmt="{:.0f}",
                         xlabels=[(t, _day(t)[:7]) for t in np.linspace(x[0], x[-1], 6)])
     pts = " ".join(f"{sx(a):.1f},{sy(b):.1f}" for a, b in zip(x, y))
