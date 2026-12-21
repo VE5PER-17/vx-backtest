@@ -23,7 +23,7 @@ vx 是一个面向**系统化交易研究**的 Python 回测引擎，针对加�
 ### 安装与上手
 
 ```bash
-git clone <本仓库地址> vx-backtest && cd vx-backtest
+git clone https://github.com/VE5PER-17/vx-backtest.git && cd vx-backtest
 pip install -e .
 python -m vx init ~/vx_demo --demo     # 生成一个带合成数据的项目
 cd ~/vx_demo
@@ -99,7 +99,7 @@ Speed: the synthetic demo project (3 symbols × 1H × 4.5 years, 48 parameter ×
 ### Quick start
 
 ```bash
-git clone <this repo> vx-backtest && cd vx-backtest
+git clone https://github.com/VE5PER-17/vx-backtest.git && cd vx-backtest
 pip install -e .
 python -m vx init ~/vx_demo --demo     # creates a project with synthetic data
 cd ~/vx_demo

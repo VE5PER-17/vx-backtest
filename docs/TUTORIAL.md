@@ -11,7 +11,7 @@
 ### 1.1 安装
 
 ```bash
-git clone <本仓库地址> vx-backtest
+git clone https://github.com/VE5PER-17/vx-backtest.git
 cd vx-backtest
 pip install -e .            # 依赖：numpy、numba、pandas、scipy、pyyaml
 ```
